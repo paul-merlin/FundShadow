@@ -1,0 +1,129 @@
+"""Asset side, liability side and share-portfolio on synthetic funds."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from fundattrib import decompose, holdings
+from fundattrib.fund import ShareClass, run_fund
+from fundattrib.portfolio import build_strategy, corporate_trades
+from fundattrib.share import share_fees, share_fraction, transpose
+
+DATES = pd.bdate_range('2021-01-04', periods=80)
+
+
+def market(seed=0):
+    rng = np.random.default_rng(seed)
+    prices = pd.DataFrame(50 * np.exp(np.cumsum(rng.normal(0, 0.015, (len(DATES), 4)), axis=0)), index=DATES,
+                          columns=['EU1', 'EU2', 'UK1', 'CH1'])
+    fx = pd.DataFrame({'EUR': 1.0, 'GBP': 1.15 * np.exp(np.cumsum(rng.normal(0, 0.004, len(DATES)))),
+                       'CHF': 0.92 * np.exp(np.cumsum(rng.normal(0, 0.003, len(DATES)))),
+                       'USD': 0.85 * np.exp(np.cumsum(rng.normal(0, 0.005, len(DATES))))}, index=DATES)
+    currencies = {'EU1': 'EUR', 'EU2': 'EUR', 'UK1': 'GBP', 'CH1': 'CHF'}
+    return prices, fx, currencies
+
+
+def executions(seed=0, nb=120):
+    prices, fx, currencies = market(seed)
+    rng = np.random.default_rng(seed + 1)
+    j = np.sort(rng.integers(0, len(DATES), nb))
+    j[:4] = 0
+    assets = rng.choice(prices.columns, nb)
+    assets[:4] = prices.columns
+    quantity = rng.normal(0, 200, nb).round()
+    quantity[:4] = 1000
+    price = prices.to_numpy()[j, [prices.columns.get_loc(a) for a in assets]] * (1 + rng.normal(0, 0.003, nb))
+    settlement = [currencies[a] if rng.random() < 0.7 else 'EUR' for a in assets]
+    rate = [1.0 if s == currencies[a] else fx.iat[k, fx.columns.get_loc(currencies[a])] * (1 + rng.normal(0, 1e-3))
+            for s, a, k in zip(settlement, assets, j)]
+    return pd.DataFrame({'timestamp': DATES[j], 'asset': assets, 'quantity': quantity, 'price': price,
+                         'costs': np.abs(quantity * price) * 1e-3, 'settlement_currency': settlement, 'fx': rate})
+
+
+def fund(seed=0, flows_at_official=False, two_classes=False):
+    prices, fx, currencies = market(seed)
+    strategy = build_strategy(executions(seed), prices, fx, currencies, 'EUR', DATES)
+    rng = np.random.default_rng(seed + 2)
+    flow_dates = DATES[np.sort(rng.choice(np.arange(1, len(DATES)), 12, replace=False))]
+    flows = pd.DataFrame({'timestamp': np.concatenate([[DATES[0]], flow_dates]), 'share_class': 'I',
+                          'delta_shares': np.concatenate([[3000.0], rng.normal(0, 300, 12).round()])})
+    classes = [ShareClass('I', 'EUR', fee=0.007)]
+    if two_classes:
+        classes.append(ShareClass('R', 'USD', fee=0.015, initial_price=1000.0))
+        flows = pd.concat([flows, pd.DataFrame({'timestamp': [DATES[10], DATES[40]], 'share_class': 'R',
+                                                'delta_shares': [100.0, -30.0]})], ignore_index=True)
+    if flows_at_official:
+        flows['nav'] = 100.0 * (1 + rng.normal(0, 0.05, len(flows)))
+    return strategy, run_fund(strategy, flows, classes, fx, 'EUR'), fx
+
+
+def test_cash_dividend_is_a_sale_at_the_close():
+    event = pd.Series({'asset': 'X', 'ratio': 1.02, 'obtained': 1.0, 'cash': 1.02, 'spinoff_asset': None,
+                       'spinoff_obtained': 0.0})
+    [(asset, quantity, price)] = corporate_trades(1000.0, event, 50.0, 0.0)
+    assert (asset, quantity, price) == ('X', pytest.approx(-20.0), pytest.approx(50.0))
+
+
+def test_spinoff_is_cash_neutral_without_cash():
+    event = pd.Series({'asset': 'X', 'ratio': 1.25, 'obtained': 1.0, 'cash': 1.0, 'spinoff_asset': 'Y',
+                       'spinoff_obtained': 0.5})
+    trades = corporate_trades(1000.0, event, 40.0, 20.0)
+    assert sum(q * p for _, q, p in trades) == pytest.approx(0.0)
+    assert trades[1][:2] == ('Y', 500.0)
+
+
+def test_corporate_actions_rescale_and_pay():
+    prices, fx, currencies = market(3)
+    execs = executions(3)
+    corporate = pd.DataFrame({'date': [DATES[30], DATES[50]], 'asset': ['UK1', 'EU1'], 'ratio': [1.03, 2.0],
+                              'obtained': [1.0, 2.0], 'cash': [1.03, 1.0]})
+    prices.loc[DATES[50]:, 'EU1'] /= 2
+    strategy = build_strategy(execs, prices, fx, currencies, 'EUR', DATES, corporate, corporate_cash='local')
+    plain = build_strategy(execs, prices, fx, currencies, 'EUR', DATES)
+    with_ca, without = holdings(strategy.trades, strategy.closes, strategy.ratios), holdings(plain.trades, plain.closes)
+    # the split doubles the position carried from the previous close, then the trades of the day are added
+    traded_that_day = without.at[DATES[50], 'EU1'] - without.at[DATES[49], 'EU1']
+    assert with_ca.at[DATES[50], 'EU1'] == pytest.approx(2 * without.at[DATES[49], 'EU1'] + traded_that_day)
+    dividend = strategy.trades[strategy.trades['corporate'] & strategy.trades['fx_leg']]
+    assert set(dividend['asset']) == {'GBP'}
+    received = dividend['quantity'].sum()
+    assert received == pytest.approx(without.at[DATES[29], 'UK1'] * 0.03 * prices.at[DATES[30], 'UK1'])
+
+
+@pytest.mark.parametrize('seed', range(3))
+def test_balance_sheet(seed):
+    strategy, history, _ = fund(seed, two_classes=True)
+    values = history.classes['value'].groupby(level='date').sum()
+    np.testing.assert_allclose(values.to_numpy(), history.fund['aum'].to_numpy(), rtol=1e-12)
+    ownership = history.classes['ownership'].groupby(level='date').sum()
+    np.testing.assert_allclose(ownership.to_numpy(), 1.0, rtol=1e-12)
+
+
+@pytest.mark.parametrize('seed', range(3))
+@pytest.mark.parametrize('two_classes', [False, True])
+def test_share_return_is_exactly_attributed(seed, two_classes):
+    """Proposition 3: with orders executed at the rebuilt NAV, the change of NAV of a share is the PnL of the
+    share-portfolio minus the fees charged to the share, for any partition of the strategy."""
+    strategy, history, _ = fund(seed, two_classes=two_classes)
+    states = history.share_class('I')
+    fraction = share_fraction(history, 'I')
+    nav_fund_ccy = states['value'] / states['shares'] / states['fx']
+    change = nav_fund_ccy.iloc[-1] - nav_fund_ccy.iloc[0]
+    fees = share_fees(history, 'I').sum()
+    whole = transpose(strategy, fraction)
+    pnl = decompose(whole.trades, whole.closes, whole.ratios).total['pnl_total']
+    # the PnL of the launch date is booked in the first period: it is already in the PnL of the share-portfolio
+    assert pnl - fees == pytest.approx(change, rel=1e-9, abs=1e-9)
+
+    parts = strategy.trades['asset'].isin(['EU1', 'GBP'])
+    total = 0.0
+    for mask in (parts, ~parts):
+        sub = transpose(strategy.subset(mask), fraction)
+        total += decompose(sub.trades, sub.closes, sub.ratios).total['pnl_total']
+    assert total == pytest.approx(pnl, rel=1e-9)
+
+
+def test_orders_at_official_nav_create_the_given_shares():
+    strategy, history, _ = fund(1, flows_at_official=True)
+    states = history.share_class('I')
+    assert states['shares'].iloc[-1] == pytest.approx(states['delta_shares'].sum())
+    assert (states['price'].dropna() != states['nav'].dropna().reindex(states['price'].dropna().index)).any()

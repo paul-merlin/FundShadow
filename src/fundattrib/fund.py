@@ -1,0 +1,135 @@
+"""Liability side of the fund: share classes, fees, centralisations and NAV (Section 2.2 of the paper).
+
+At each valuation date ``t_j``, in this order:
+
+1. the gross value of the fund is ``A_j = V_{j-1} + PnL_j``, where ``PnL_j`` is the PnL of the investment strategy over
+   the period (the cash account bears no interest);
+2. each class bears its own provisions: a management fee at the annual rate ``f`` accrued on the value of the class
+   after the previous centralisation, compounded over calendar days,
+   ``tau_{c,j} = V_{c,j-1} (1 - (1 - f) ** (days / 365))``;
+3. the NAV of the class is ``(o_{c,j-1} A_j - tau_{c,j}) X / N_{c,j-1}`` (Eq. 5), ``X`` being the price of one unit of
+   the fund currency in the class currency;
+4. the orders are executed at that NAV (or at the NAV given with the flows, when reconciling with official NAVs),
+   which creates or cancels shares (Eq. 6), and the ownership ratios ``o_{c,j} = V_{c,j} / V_j`` are updated (Eq. 4).
+
+The fund is launched at the first valuation date by the first subscriptions, at the initial price of the classes:
+its value is the amount subscribed, and the PnL of the trades of the launch date is booked in the first period.
+A class launched later starts at its initial price too.
+"""
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+
+from fundattrib.attribution import decompose_timeseries
+
+
+@dataclass
+class ShareClass:
+    """A share class: its currency, its annual management fee (0.007 for 0.70%) and its initial price."""
+    name: str
+    currency: str
+    fee: float = 0.0
+    initial_price: float = 100.0
+
+
+@dataclass
+class FundHistory:
+    """Result of :func:`run_fund`.
+
+    ``fund`` is indexed by valuation date with the columns ``pnl`` (PnL of the strategy over the period), ``gross``
+    (``A_j``), ``fees``, ``flow`` (net flow in the fund currency) and ``aum`` (``V_j``, after centralisation).
+    ``classes`` has a (date, class) index with the columns ``fee``, ``nav`` (Eq. 5, before the flows, in the class
+    currency), ``price`` (price at which the orders are executed), ``delta_shares``, ``flow`` (fund currency),
+    ``shares`` (after centralisation), ``value`` (after centralisation, fund currency), ``ownership`` and ``fx``
+    (price of one unit of the fund currency in the class currency).
+    """
+    fund: pd.DataFrame
+    classes: pd.DataFrame
+    share_classes: dict = field(default_factory=dict)
+
+    def share_class(self, name):
+        return self.classes.xs(name, level='share_class')
+
+    def centralisations(self):
+        """Flows and AuM after centralisation at each date with a flow, as expected by
+        :func:`fundattrib.flow_driven_trades` (the first row is the launch)."""
+        flows = self.fund[['flow', 'aum']]
+        return flows[flows['flow'] != 0]
+
+
+def _class_fx(fx, dates, fund_currency, currency):
+    rates = fx.reindex(fx.index.union(dates)).ffill().reindex(dates)
+    return (rates[fund_currency] / rates[currency]).to_numpy()
+
+
+def run_fund(strategy, flows, share_classes, fx, fund_currency):
+    """Value the fund and its share classes at every valuation date of the strategy.
+
+    :param strategy: investment strategy of the fund (:class:`fundattrib.portfolio.Strategy`)
+    :param flows: DataFrame with columns ``timestamp``, ``share_class``, ``delta_shares`` (shares created, negative
+        for a redemption) and optionally ``nav``, the price of the orders in the class currency. Without it, orders
+        are executed at the rebuilt NAV. A flow belongs to the first valuation date at or after its timestamp.
+    :param share_classes: list of :class:`ShareClass`
+    :rtype: FundHistory
+    """
+    dates = strategy.dates
+    classes = {share_class.name: share_class for share_class in share_classes}
+    unknown = set(flows['share_class']) - set(classes)
+    if unknown:
+        raise ValueError('Unknown share classes: {}'.format(sorted(unknown)))
+    j = dates.searchsorted(pd.to_datetime(flows['timestamp']), side='left')
+    if (j == len(dates)).any():
+        raise ValueError('Some flows happen after the last valuation date')
+    if j.min() != 0:
+        raise ValueError('The fund must be launched by a subscription at the first valuation date')
+    # amount paid in the class currency when the price of the orders is given, NaN otherwise
+    orders = flows.assign(j=j, amount=flows['delta_shares'] * flows['nav'] if 'nav' in flows else np.nan)
+    orders = orders.groupby(['j', 'share_class']).agg(delta_shares=('delta_shares', 'sum'),
+                                                      amount=('amount', lambda x: x.sum(min_count=1)))
+    orders = orders.to_dict('index')
+
+    pnl = decompose_timeseries(strategy.trades, strategy.closes, strategy.ratios)['pnl_total']
+    pnl = pnl.reindex(dates).to_numpy()
+    period_pnl = np.diff(pnl, prepend=0.0)
+    period_pnl[0] = 0.0
+    period_pnl[1] = pnl[1] if len(dates) > 1 else 0.0  # the trades of the launch date belong to the first period
+    days = np.diff(dates.to_numpy().astype('datetime64[D]')).astype(float)
+
+    names = list(classes)
+    rates = {name: _class_fx(fx, dates, fund_currency, classes[name].currency) for name in names}
+    value = dict.fromkeys(names, 0.0)
+    shares = dict.fromkeys(names, 0.0)
+    ownership = dict.fromkeys(names, 0.0)
+    aum = 0.0
+    fund_rows, class_rows = [], []
+    for k, date in enumerate(dates):
+        gross = aum + period_pnl[k]
+        fees, flow_total = 0.0, 0.0
+        for name in names:
+            share_class = classes[name]
+            x = rates[name][k]
+            fee = value[name] * (1.0 - (1.0 - share_class.fee) ** (days[k - 1] / 365.0)) if k > 0 else 0.0
+            before = ownership[name] * gross - fee
+            nav = before * x / shares[name] if shares[name] else np.nan
+            order = orders.get((k, name), {'delta_shares': 0.0, 'amount': np.nan})
+            delta, amount = order['delta_shares'], order['amount']
+            if np.isnan(amount):
+                amount = delta * (nav if shares[name] else share_class.initial_price) if delta else 0.0
+            flow = amount / x
+            value[name] = before + flow
+            shares[name] += delta
+            fees += fee
+            flow_total += flow
+            class_rows.append((date, name, fee, nav, amount / delta if delta else np.nan, delta, flow,
+                               shares[name], value[name], x))
+        aum = gross - fees + flow_total
+        for name in names:
+            ownership[name] = value[name] / aum if aum else 0.0
+        fund_rows.append((date, period_pnl[k], gross, fees, flow_total, aum))
+
+    fund = pd.DataFrame(fund_rows, columns=['date', 'pnl', 'gross', 'fees', 'flow', 'aum']).set_index('date')
+    history = pd.DataFrame(class_rows, columns=['date', 'share_class', 'fee', 'nav', 'price', 'delta_shares', 'flow',
+                                                'shares', 'value', 'fx']).set_index(['date', 'share_class'])
+    history['ownership'] = history['value'] / fund['aum'].reindex(history.index.get_level_values('date')).to_numpy()
+    return FundHistory(fund=fund, classes=history, share_classes=classes)

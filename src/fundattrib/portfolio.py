@@ -1,0 +1,264 @@
+"""Asset side of the fund: from executions in local currency to a strategy in the fund currency (Section 2.1).
+
+A strategy is a set of trades in the fund currency, ready for :func:`fundattrib.decompose`:
+
+* each execution becomes a trade of the asset at its net price (costs included) converted into the fund currency;
+* an execution settled in a foreign currency also opens or moves a balance in that currency. The balance is an asset
+  valued at its exchange rate: the settlement leg is a trade of the currency at the close rate, so it carries no
+  execution PnL, and the PnL of the balance is a holding PnL;
+* corporate actions rescale the positions (price ratios) and are booked as fictitious trades at the close of their
+  ex-date (Appendix B of the paper).
+
+Cash in the fund currency is not an asset: it funds the strategy.
+
+Inputs
+------
+``prices``
+    DataFrame of close prices in the local currency of each asset, indexed by date, one column per asset.
+``fx``
+    DataFrame of exchange rates indexed by date, one column per currency, each giving the value of one unit of the
+    currency in a common numeraire (for instance EUR per unit). The fund currency must be one of the columns. An
+    amount ``a`` in currency ``c`` is worth ``a * fx[c] / fx[fund_currency]`` in the fund currency.
+``currencies``
+    Mapping from asset to its local currency. A currency is itself an asset (an explicit FX trade or a balance), its
+    local currency is the fund currency and its price is its exchange rate.
+``executions``
+    DataFrame with columns ``timestamp``, ``asset``, ``quantity`` (positive for a buy), ``price`` (gross execution
+    price in the local currency) and optionally ``costs`` (explicit costs in the local currency, taxes and brokerage),
+    ``settlement_currency`` (the local currency by default) and ``fx`` (price of one unit of the local currency in
+    the settlement currency at execution, 1 by default).
+``corporate``
+    DataFrame of corporate actions with columns ``date``, ``asset``, ``ratio`` (close before / close after the
+    ex-date) and optionally ``obtained`` (shares held after the event per share held before, 1 by default: ``ratio`` for a split),
+    ``cash`` (``1 + cash distributed / close after``, 1 by default), ``spinoff_asset`` and ``spinoff_obtained``
+    (shares of the spun-off asset received per share held). See :func:`corporate_trades`.
+"""
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+TRADE_COLUMNS = ['timestamp', 'asset', 'quantity', 'price', 'costs', 'corporate', 'fx_leg']
+
+
+@dataclass
+class Strategy:
+    """Trades, closes and corporate action ratios of a strategy, in the fund currency.
+
+    ``trades`` has the columns of ``TRADE_COLUMNS``: ``price`` is the net price in the fund currency, ``costs`` the
+    explicit costs in the fund currency (already in the net price), ``corporate`` flags the fictitious trades of
+    corporate actions and ``fx_leg`` the settlement legs in foreign currencies.
+    """
+    trades: pd.DataFrame
+    closes: pd.DataFrame
+    ratios: pd.DataFrame
+
+    @property
+    def dates(self):
+        return self.closes.index
+
+    def subset(self, mask):
+        """Sub-strategy made of the trades selected by ``mask`` (same closes and ratios)."""
+        return Strategy(self.trades[mask].reset_index(drop=True), self.closes, self.ratios)
+
+
+def fund_closes(prices, fx, currencies, fund_currency, dates):
+    """Close prices in the fund currency at the valuation dates, assets and currencies.
+
+    Missing prices (holidays) take the last known value. A currency column is its exchange rate against the fund
+    currency."""
+    dates = pd.DatetimeIndex(dates)
+    fx = fx.reindex(fx.index.union(dates)).ffill().reindex(dates)
+    if fx[fund_currency].isna().any():
+        raise ValueError('Missing exchange rates of the fund currency')
+    prices = prices.reindex(prices.index.union(dates)).ffill().reindex(dates)
+    columns = {}
+    for currency in fx.columns:
+        if currency != fund_currency:
+            columns[currency] = fx[currency] / fx[fund_currency]
+    for asset in prices.columns:
+        if asset in columns or asset == fund_currency:
+            continue
+        currency = currencies.get(asset, fund_currency)
+        columns[asset] = prices[asset] * fx[currency] / fx[fund_currency]
+    return pd.DataFrame(columns, index=dates)
+
+
+def _valuation_index(dates, timestamps):
+    j = dates.searchsorted(pd.DatetimeIndex(timestamps), side='left')
+    if (j == len(dates)).any():
+        raise ValueError('Some trades happen after the last valuation date')
+    return j
+
+
+def _with_legs(trades_lc, closes, fx_rate, fund_currency, corporate):
+    """Trades in the fund currency and their settlement legs.
+
+    ``trades_lc`` holds ``j`` (valuation index), ``asset``, ``quantity``, ``net_lc`` (net price in the local
+    currency), ``costs_lc``, ``fx`` (local -> settlement at execution), ``currency`` and ``settlement_currency``.
+    The settlement amount ``net_lc * quantity * fx`` is converted into the fund currency at the close rate of the
+    settlement currency."""
+    to_fund = fx_rate.to_numpy()
+    columns = {c: k for k, c in enumerate(fx_rate.columns)}
+    j = trades_lc['j'].to_numpy()
+    settle_rate = to_fund[j, trades_lc['settlement_currency'].map(columns).to_numpy()]
+    timestamps = trades_lc['timestamp'].to_numpy()
+    main = pd.DataFrame({
+        'timestamp': timestamps, 'asset': trades_lc['asset'].to_numpy(),
+        'quantity': trades_lc['quantity'].to_numpy(float),
+        'price': trades_lc['net_lc'].to_numpy(float) * trades_lc['fx'].to_numpy(float) * settle_rate,
+        'costs': trades_lc['costs_lc'].to_numpy(float) * trades_lc['fx'].to_numpy(float) * settle_rate,
+        'corporate': corporate, 'fx_leg': False})
+    foreign = (trades_lc['settlement_currency'] != fund_currency).to_numpy() & (main['price'].to_numpy() != 0)
+    legs = pd.DataFrame({
+        'timestamp': timestamps[foreign], 'asset': trades_lc['settlement_currency'].to_numpy()[foreign],
+        'quantity': -(trades_lc['net_lc'] * trades_lc['quantity'] * trades_lc['fx']).to_numpy(float)[foreign],
+        'price': settle_rate[foreign], 'costs': 0.0, 'corporate': corporate, 'fx_leg': True})
+    return pd.concat([main, legs], ignore_index=True)
+
+
+def execution_trades(executions, closes, fx_rate, currencies, fund_currency):
+    """Trades of the executions and their settlement legs, in the fund currency."""
+    executions = executions[executions['quantity'] != 0]
+    dates = closes.index
+    quantity = executions['quantity'].astype(float)
+    costs = executions['costs'].astype(float) if 'costs' in executions else pd.Series(0.0, executions.index)
+    currency = executions['asset'].map(lambda asset: currencies.get(asset, fund_currency))
+    settlement = (executions['settlement_currency'] if 'settlement_currency' in executions else currency)
+    trades_lc = pd.DataFrame({
+        'timestamp': pd.to_datetime(executions['timestamp']).to_numpy(), 'asset': executions['asset'].to_numpy(),
+        'j': _valuation_index(dates, executions['timestamp']), 'quantity': quantity.to_numpy(),
+        # costs raise the price of a purchase and lower the price of a sale
+        'net_lc': (executions['price'].astype(float) + costs / quantity).to_numpy(), 'costs_lc': costs.to_numpy(),
+        'fx': (executions['fx'].astype(float) if 'fx' in executions else pd.Series(1.0, executions.index)).to_numpy(),
+        'currency': currency.to_numpy(), 'settlement_currency': settlement.to_numpy()})
+    return _with_legs(trades_lc, closes, fx_rate, fund_currency, corporate=False)
+
+
+def _corporate_frame(corporate):
+    corporate = corporate.copy()
+    for column, default in [('obtained', 1.0), ('cash', 1.0), ('spinoff_asset', None), ('spinoff_obtained', 0.0)]:
+        if column not in corporate:
+            corporate[column] = default
+    corporate['obtained'] = corporate['obtained'].fillna(1.0)
+    corporate['cash'] = corporate['cash'].fillna(1.0)
+    corporate['spinoff_obtained'] = corporate['spinoff_obtained'].fillna(0.0)
+    corporate['date'] = pd.to_datetime(corporate['date'])
+    return corporate
+
+
+def corporate_trades(position, event, close_lc, spinoff_close_lc):
+    """Fictitious trades of a corporate action at the close of its ex-date, in the local currency.
+
+    The position ``position`` carried from the previous close is rescaled by ``ratio`` (the close before divided by
+    the close after). The shareholder then holds ``obtained`` shares per share held before and receives
+    ``position * (cash - 1) * close`` in cash. The difference between ``ratio`` and ``obtained`` is a fictitious
+    trade of ``position * (obtained - ratio)`` shares, priced so that it delivers the cash:
+
+    * a cash dividend (``obtained = 1``, ``ratio = cash``) is a sale of ``position * (ratio - 1)`` shares at the
+      close;
+    * value withheld (taxes, fees) lowers the cash for the same ratio: the sale is below the close and books the
+      loss as execution PnL;
+    * a scrip dividend delivers shares without cash: a trade at price 0;
+    * a rights issue (``cash < 1``, ``obtained > ratio``) is a purchase of the new shares at their subscription
+      price, below the close;
+    * a spin-off (``spinoff_obtained > 0``) delivers ``position * spinoff_obtained`` shares of the new asset, bought
+      for the value lost by the parent beyond the cash, ``position * (ratio - cash) * close``, and the parent is
+      sold for ``position * (ratio - 1) * close``.
+
+    :return: list of ``(asset, quantity, price in local currency)``
+    """
+    trades = []
+    quantity = position * (event.obtained - event.ratio)
+    spinoff = bool(event.spinoff_asset) and event.spinoff_obtained > 0
+    cash_flow = position * ((event.ratio - 1.0) if spinoff else (event.cash - 1.0)) * close_lc
+    if quantity != 0:
+        # cash received is -quantity * price
+        trades.append((event.asset, quantity, -cash_flow / quantity))
+    if spinoff:
+        spun = position * event.spinoff_obtained
+        trades.append((event.spinoff_asset, spun, position * (event.ratio - event.cash) * close_lc / spun))
+    return trades
+
+
+def build_strategy(executions, prices, fx, currencies, fund_currency, dates, corporate=None, corporate_cash='account'):
+    """Strategy of the fund from its executions and corporate actions.
+
+    Corporate actions of a date are processed at its close, on the position carried from the previous valuation
+    date, before the executions of that date. They are ignored when the position is zero.
+
+    :param dates: valuation dates
+    :param corporate_cash: currency in which the cash of corporate actions is settled. 'account' (default): in the
+        local currency of the asset if the fund already holds an account in it, that is if an execution settled in
+        that currency or a trade of that currency happened before, otherwise converted into the fund currency at the
+        close, as a custodian does; 'local': always in the local currency; 'fund': always in the fund currency.
+    :rtype: Strategy
+    """
+    dates = pd.DatetimeIndex(dates)
+    closes = fund_closes(prices, fx, currencies, fund_currency, dates)
+    fx_rate = fx.reindex(fx.index.union(dates)).ffill().reindex(dates)
+    fx_rate = fx_rate.div(fx_rate[fund_currency], axis=0)
+    trades = execution_trades(executions, closes, fx_rate, currencies, fund_currency)
+    ratios = pd.DataFrame(1.0, index=dates, columns=closes.columns)
+    if corporate is None or len(corporate) == 0:
+        return Strategy(trades[TRADE_COLUMNS], closes, ratios)
+
+    corporate = _corporate_frame(corporate)
+    corporate['j'] = dates.searchsorted(corporate['date'], side='left')
+    corporate = corporate[(corporate['j'] > 0) & (corporate['j'] < len(dates))]
+    unknown = set(corporate['asset']) - set(closes.columns)
+    if unknown & set(trades['asset']):
+        raise ValueError('Corporate actions on assets without prices: {}'.format(sorted(unknown & set(trades['asset']))))
+    corporate = corporate[~corporate['asset'].isin(unknown)]  # never held
+    for row in corporate.itertuples():
+        ratios.iat[row.j, ratios.columns.get_loc(row.asset)] *= row.ratio
+
+    # positions are carried date by date: corporate trades of a date depend on the trades before it
+    local = prices.reindex(prices.index.union(dates)).ffill().reindex(dates)
+    events = {j: list(group.itertuples()) for j, group in corporate.sort_values('j', kind='stable').groupby('j')}
+    trade_j = _valuation_index(dates, trades['timestamp'])
+    by_date = pd.DataFrame({'j': trade_j, 'asset': trades['asset'], 'quantity': trades['quantity']}).groupby(
+        ['j', 'asset'])['quantity'].sum()
+    traded = {j: group.droplevel(0).to_dict() for j, group in by_date.groupby(level=0)}
+    ratio_values, ratio_columns = ratios.to_numpy(), {a: k for k, a in enumerate(ratios.columns)}
+    positions, rows = {}, []
+    for j in range(len(dates)):
+        day = []
+        for event in events.get(j, []):
+            position = positions.get(event.asset, 0.0)
+            if position == 0:
+                continue
+            spinoff_close = local[event.spinoff_asset].iat[j] if isinstance(event.spinoff_asset, str) else 0.0
+            day.extend(corporate_trades(position, event, local[event.asset].iat[j], spinoff_close))
+        for asset in positions:
+            if asset in ratio_columns:
+                positions[asset] *= ratio_values[j, ratio_columns[asset]]
+        for asset, quantity, _ in day:
+            positions[asset] = positions.get(asset, 0.0) + quantity
+        for asset, quantity in traded.get(j, {}).items():
+            positions[asset] = positions.get(asset, 0.0) + quantity
+        rows.extend((dates[j], asset, j, quantity, price) for asset, quantity, price in day)
+
+    if rows:
+        frame = pd.DataFrame(rows, columns=['timestamp', 'asset', 'j', 'quantity', 'net_lc'])
+        frame['currency'] = frame['asset'].map(lambda asset: currencies.get(asset, fund_currency))
+        frame['settlement_currency'] = frame['currency']
+        if corporate_cash == 'fund':
+            in_fund = np.ones(len(frame), bool)
+        elif corporate_cash == 'local':
+            in_fund = np.zeros(len(frame), bool)
+        elif corporate_cash == 'account':
+            executed = trades[trades['fx_leg']]['asset'].tolist() + trades['asset'].tolist()
+            executed_j = np.concatenate([trade_j[trades['fx_leg'].to_numpy()], trade_j])
+            opening = pd.Series(executed_j, index=executed).groupby(level=0).min()
+            in_fund = (frame['j'] <= frame['currency'].map(opening).fillna(len(dates))).to_numpy()
+        else:
+            raise ValueError("corporate_cash must be 'account', 'local' or 'fund'")
+        frame.loc[in_fund, 'settlement_currency'] = fund_currency
+        local_rate = fx_rate.to_numpy()[frame['j'].to_numpy(), [fx_rate.columns.get_loc(c) for c in frame['currency']]]
+        frame['fx'] = np.where(in_fund, local_rate, 1.0)
+        frame['costs_lc'] = 0.0
+        trades = pd.concat([trades, _with_legs(frame, closes, fx_rate, fund_currency, corporate=True)],
+                           ignore_index=True)
+    trades = trades.sort_values('timestamp', kind='stable').reset_index(drop=True)
+    return Strategy(trades[TRADE_COLUMNS], closes, ratios)
