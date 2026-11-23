@@ -1,4 +1,4 @@
-"""Fixed-rate bonds: prices with accrued interest, orders in yield, coupons and redemption.
+"""Bonds, fixed or floating rate: prices with accrued interest, orders in yield, coupons and redemption.
 
 Requires QuantLib (``pip install fundshadow[pricing]``), used for the schedules, calendars, day counts and the
 conversion between yield and price.
@@ -50,6 +50,26 @@ def _timestamp(date):
     return pd.Timestamp(date.year(), date.month(), date.dayOfMonth())
 
 
+def _calendar(ql, name):
+    return {'TARGET': ql.TARGET(), 'UnitedKingdom': ql.UnitedKingdom(),
+            'UnitedStates': ql.UnitedStates(ql.UnitedStates.GovernmentBond)}[name]
+
+
+def _day_count(ql, name):
+    return {'ACT/ACT ICMA': ql.ActualActual(ql.ActualActual.ISMA), '30/360': ql.Thirty360(ql.Thirty360.BondBasis),
+            '30E/360': ql.Thirty360(ql.Thirty360.European), 'ACT/360': ql.Actual360(),
+            'ACT/365F': ql.Actual365Fixed()}[name]
+
+
+def _frequency(ql, frequency):
+    return {1: ql.Annual, 2: ql.Semiannual, 4: ql.Quarterly, 12: ql.Monthly}[frequency]
+
+
+def _schedule(ql, bond):
+    return ql.Schedule(_date(ql, bond.issue_date), _date(ql, bond.maturity), ql.Period(_frequency(ql, bond.frequency)),
+                       _calendar(ql, bond.calendar), ql.Unadjusted, ql.Unadjusted, ql.DateGeneration.Backward, False)
+
+
 @dataclass
 class FixedRateBond:
     """Static data of a fixed-rate bullet bond.
@@ -84,17 +104,9 @@ class FixedRateBond:
 
     def _build(self):
         ql = _ql()
-        calendar = {'TARGET': ql.TARGET(), 'UnitedKingdom': ql.UnitedKingdom(),
-                    'UnitedStates': ql.UnitedStates(ql.UnitedStates.GovernmentBond)}[self.calendar]
-        day_count = {'ACT/ACT ICMA': ql.ActualActual(ql.ActualActual.ISMA),
-                     '30/360': ql.Thirty360(ql.Thirty360.BondBasis),
-                     '30E/360': ql.Thirty360(ql.Thirty360.European), 'ACT/360': ql.Actual360(),
-                     'ACT/365F': ql.Actual365Fixed()}[self.day_count]
-        period = ql.Period({1: ql.Annual, 2: ql.Semiannual, 4: ql.Quarterly, 12: ql.Monthly}[self.frequency])
-        schedule = ql.Schedule(_date(ql, self.issue_date), _date(ql, self.maturity), period, calendar,
-                               ql.Unadjusted, ql.Unadjusted, ql.DateGeneration.Backward, False)
-        bond = ql.FixedRateBond(self.settlement_days, 100.0, schedule, [self.coupon], day_count, ql.Following,
-                                self.redemption, _date(ql, self.issue_date))
+        day_count = _day_count(ql, self.day_count)
+        bond = ql.FixedRateBond(self.settlement_days, 100.0, _schedule(ql, self), [self.coupon], day_count,
+                                ql.Following, self.redemption, _date(ql, self.issue_date))
         return bond, day_count
 
     def settlement_date(self, date):
@@ -112,8 +124,7 @@ class FixedRateBond:
         ql = _ql()
         bond, day_count = self.quantlib()
         settlement = bond.settlementDate(_date(ql, trade_date))
-        frequency = {1: ql.Annual, 2: ql.Semiannual, 4: ql.Quarterly, 12: ql.Monthly}[self.frequency]
-        return bond.cleanPrice(yield_, day_count, ql.Compounded, frequency, settlement)
+        return bond.cleanPrice(yield_, day_count, ql.Compounded, _frequency(ql, self.frequency), settlement)
 
     def cashflows(self):
         """Payment dates and amounts in percent of the nominal: coupons, the last one including the redemption."""
@@ -121,6 +132,113 @@ class FixedRateBond:
         flows = pd.Series([flow.amount() for flow in bond.cashflows()],
                           index=[_timestamp(flow.date()) for flow in bond.cashflows()])
         return flows.groupby(level=0).sum()
+
+
+@dataclass
+class FloatingRateBond:
+    """Static data of a floating-rate bullet bond (FRN), whose coupons are computed from the history of its index.
+
+    :param asset: identifier of the bond, its column in the prices
+    :param spread: margin over the index (0.005 for 50 bp), the quoted margin of the prospectus
+    :param fixings: history of the index, decimal rates (0.031 for 3.1%) indexed by date
+    :param rate: 'term' for a term rate fixed before each period (Euribor 3 months: the fixing ``fixing_days``
+        business days before the start of the period), 'compounded' for an overnight rate compounded over the period
+        (ESTR, SOFR, SONIA), each day taking the fixing ``lookback`` business days before (lag without observation
+        shift)
+    :param index_floor: floor on the index (0.0 for the usual zero floor), None for none
+    :param frequency: coupons per year; ``day_count``, ``calendar`` and ``settlement_days`` as for
+        :class:`FixedRateBond`
+
+    Before 2022, the euro overnight index was Eonia: give its history in ``fixings`` (Eonia equals ESTR + 8.5 bp
+    from October 2019).
+    """
+    asset: str
+    issue_date: pd.Timestamp
+    maturity: pd.Timestamp
+    spread: float
+    fixings: pd.Series
+    rate: str = 'term'
+    frequency: int = 4
+    day_count: str = 'ACT/360'
+    calendar: str = 'TARGET'
+    settlement_days: int = 2
+    fixing_days: int = 2
+    lookback: int = 5
+    index_floor: float = None
+    redemption: float = 100.0
+
+    def __post_init__(self):
+        if self.day_count not in DAY_COUNTS:
+            raise ValueError('day_count must be one of {}'.format(DAY_COUNTS))
+        if self.rate not in ('term', 'compounded'):
+            raise ValueError("rate must be 'term' or 'compounded'")
+        self.issue_date, self.maturity = pd.Timestamp(self.issue_date), pd.Timestamp(self.maturity)
+        self.fixings = self.fixings.sort_index()
+        ql = _ql()
+        self._calendar = _calendar(ql, self.calendar)
+        self._day_count = _day_count(ql, self.day_count)
+        dates = [_timestamp(date) for date in _schedule(ql, self)]
+        self.periods = list(zip(dates[:-1], dates[1:]))
+        self.payments = [_timestamp(self._calendar.adjust(_date(ql, end), ql.Following)) for _, end in self.periods]
+
+    def _advance(self, date, days):
+        ql = _ql()
+        return _timestamp(self._calendar.advance(_date(ql, date), days, ql.Days))
+
+    def _fixing(self, date):
+        if date > self.fixings.index[-1]:
+            raise ValueError('No fixing of the index of {} on {:%Y-%m-%d}'.format(self.asset, date))
+        value = self.fixings.asof(date)
+        if np.isnan(value):
+            raise ValueError('No fixing of the index of {} before {:%Y-%m-%d}'.format(self.asset, date))
+        return value if self.index_floor is None else max(value, self.index_floor)
+
+    def _year_fraction(self, start, end):
+        return self._day_count.yearFraction(_date(_ql(), start), _date(_ql(), end))
+
+    def _interest(self, start, end, date):
+        """Interest in percent of the nominal from ``start`` to ``date`` within the period ``[start, end)``."""
+        if date <= start:
+            return 0.0
+        if self.rate == 'term':
+            index = self._fixing(self._advance(start, -self.fixing_days))
+            return 100.0 * (index + self.spread) * self._year_fraction(start, date)
+        ql = _ql()
+        last = _date(ql, end - pd.Timedelta(days=1))
+        days = [_timestamp(day) for day in self._calendar.businessDayList(_date(ql, start), last)]
+        growth = 1.0
+        for k, day in enumerate(days):
+            if day >= date:
+                break
+            following = min(days[k + 1] if k + 1 < len(days) else end, date)
+            growth *= 1.0 + self._fixing(self._advance(day, -self.lookback)) * self._year_fraction(day, following)
+        return 100.0 * (growth - 1.0 + self.spread * self._year_fraction(start, date))
+
+    def settlement_date(self, date):
+        return self._advance(pd.Timestamp(date), self.settlement_days)
+
+    def accrued(self, dates):
+        """Accrued interest in percent of the nominal at each date (taken as a settlement date)."""
+        accrued = []
+        for date in pd.DatetimeIndex(dates):
+            period = next(((start, end) for start, end in self.periods if start <= date < end), None)
+            accrued.append(self._interest(*period, date) if period else 0.0)
+        return np.array(accrued)
+
+    def clean_price(self, yield_, trade_date):
+        raise NotImplementedError('Orders on floating-rate bonds are given in price, not in yield')
+
+    def cashflows(self):
+        """Payment dates and amounts in percent of the nominal: coupons, the last one including the redemption.
+        Coupons whose fixings are not known yet are NaN."""
+        amounts = []
+        for start, end in self.periods:
+            try:
+                amounts.append(self._interest(start, end, end))
+            except ValueError:
+                amounts.append(np.nan)
+        amounts[-1] += self.redemption
+        return pd.Series(amounts, index=self.payments)
 
 
 def _accrued(bond, dates, accrual):
@@ -174,6 +292,9 @@ def bond_events(bonds, dates, dirty):
             j = reference.searchsorted(payment, side='left')
             if j == 0 or j == len(dates):
                 continue  # paid before the first valuation date, or after the last one
+            if np.isnan(amount):
+                raise ValueError('The coupon of {} paid on {:%Y-%m-%d} needs fixings of its index'.format(
+                    bond.asset, payment))
             close = dirty[bond.asset].iat[j]
             if k == len(flows) - 1:
                 # the position is sold at its redemption value, the close of that date

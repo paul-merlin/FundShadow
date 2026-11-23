@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip('QuantLib')
 
 from fundshadow import decompose, holdings  # noqa: E402
-from fundshadow.bonds import FixedRateBond, prepare_bonds  # noqa: E402
+from fundshadow.bonds import FixedRateBond, FloatingRateBond, prepare_bonds  # noqa: E402
 from fundshadow.portfolio import build_strategy  # noqa: E402
 
 # 4% annual coupon, 30/360, coupons on 15 March 2022, 2023 and 2024 (business days), redeemed on 15 March 2024
@@ -83,3 +83,57 @@ def test_accrual_at_the_valuation_date():
     assert prices.at[pd.Timestamp('2021-06-10'), 'BOND'] == pytest.approx(1 + 0.04 * 85 / 360)
     # Friday 11 March 2022, ex-date: 356 days accrued, less the coupon paid on 15 March to the previous holders
     assert prices.at[pd.Timestamp('2022-03-11'), 'BOND'] == pytest.approx(1 + 0.04 * 356 / 360 - 0.04)
+
+
+def fixings(value=0.02, start='2021-06-01', end='2023-12-29'):
+    return pd.Series(value, index=pd.bdate_range(start, end))
+
+
+def test_term_rate_coupon_by_hand():
+    """Euribor 3 months + 50 bp: the period from Monday 17 January to Sunday 17 April 2022 (90 days) takes the fixing
+    of Thursday 13 January, two business days before; it is paid on Tuesday 19 April, after Easter Monday."""
+    rates = fixings(0.01)
+    rates[pd.Timestamp('2022-01-13')] = 0.02
+    bond = FloatingRateBond('FRN', '2022-01-17', '2023-01-17', spread=0.005, fixings=rates)
+    flows = bond.cashflows()
+    assert flows.index[0] == pd.Timestamp('2022-04-19')
+    assert flows.iloc[0] == pytest.approx(100 * 0.025 * 90 / 360)
+    # accrued interest of a trade settled on 2 March 2022: 44 days
+    assert bond.accrued([pd.Timestamp('2022-03-02')])[0] == pytest.approx(100 * 0.025 * 44 / 360)
+    floored = FloatingRateBond('FRN', '2022-01-17', '2023-01-17', spread=0.005, fixings=fixings(-0.005),
+                               index_floor=0.0)
+    assert floored.cashflows().iloc[0] == pytest.approx(100 * 0.005 * 90 / 360)
+
+
+def test_compounded_overnight_coupon_by_hand():
+    """ESTR compounded + 30 bp from Friday 15 July to Saturday 15 October 2022 (92 days, no TARGET holiday): each
+    business day earns the rate over the calendar days until the next one."""
+    bond = FloatingRateBond('FRN', '2022-07-15', '2023-07-15', spread=0.003, fixings=fixings(0.02), rate='compounded')
+    days = pd.bdate_range('2022-07-15', '2022-10-14')
+    nights = np.diff(days.append(pd.DatetimeIndex(['2022-10-15']))).astype('timedelta64[D]').astype(float)
+    growth = np.prod(1 + 0.02 * nights / 360)
+    assert bond.cashflows().iloc[0] == pytest.approx(100 * (growth - 1 + 0.003 * 92 / 360))
+    # a fixing after the last observation of the period (lookback of 5 business days) does not change the coupon
+    rates = fixings(0.02)
+    rates[rates.index >= pd.Timestamp('2022-10-10')] = 0.05
+    shifted = FloatingRateBond('FRN', '2022-07-15', '2023-07-15', spread=0.003, fixings=rates, rate='compounded')
+    assert shifted.cashflows().iloc[0] == pytest.approx(bond.cashflows().iloc[0])
+
+
+def test_floating_rate_bond_held_to_maturity_earns_its_coupons():
+    bond = FloatingRateBond('FRN', '2022-07-15', '2023-07-15', spread=0.005, fixings=fixings(0.02))
+    dates = pd.bdate_range('2022-07-01', '2023-08-31')
+    execution = pd.DataFrame({'timestamp': [pd.Timestamp('2022-07-13')], 'asset': 'FRN', 'quantity': NOMINAL,
+                              'price': 100.0})
+    executions, prices, corporate = prepare_bonds([bond], execution, pd.DataFrame({'FRN': 100.0}, index=dates), dates)
+    built = build_strategy(executions, prices, pd.DataFrame({'EUR': 1.0}, index=dates), {}, 'EUR', dates, corporate)
+    total = decompose(built.trades, built.closes, built.ratios).total
+    assert total['pnl_total'] == pytest.approx(NOMINAL * 0.025 * 365 / 360)
+    assert total['pnl_execution'] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_missing_fixing_is_an_error():
+    bond = FloatingRateBond('FRN', '2022-07-15', '2023-07-15', spread=0.005, fixings=fixings(end='2022-12-30'))
+    assert np.isnan(bond.cashflows().iloc[-1])
+    with pytest.raises(ValueError, match='No fixing'):
+        bond.accrued([pd.Timestamp('2023-03-01')])

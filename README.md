@@ -11,9 +11,10 @@ Level* (P. Merlin, 2026). Work in progress.
 * `portfolio`: the investment strategy of the fund, as a set of trades in the fund currency, from its executions in
   local currency: net prices (costs included), settlement legs in foreign currencies, corporate actions booked as
   fictitious trades at the close of their ex-date, price lags of target funds.
-* `bonds`: fixed-rate bonds valued at their dirty price, orders in price or in yield, coupons and redemption booked
-  as corporate actions; accrued interest at the settlement date (market convention) or at the valuation date (fund
-  accounting). Needs QuantLib (`pip install fundshadow[pricing]`).
+* `bonds`: fixed-rate bonds and floating-rate bonds (a term rate such as Euribor, or an overnight rate such as €STR
+  compounded over the period, plus a spread, from the history of the index), valued at their dirty price, orders in
+  price or in yield, coupons and redemption booked as corporate actions; accrued interest at the settlement date
+  (market convention) or at the valuation date (fund accounting). Needs QuantLib (`pip install fundshadow[pricing]`).
 * `attribution`: exact decomposition of the PnL of any sub-strategy into execution and holding PnL, and of the holding
   PnL into static and timing PnL, additive over any partition of the trades and over sub-periods; significance of the
   timing PnL.
