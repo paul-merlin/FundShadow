@@ -3,10 +3,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from fundattrib import decompose, holdings, lagged_prices, valuation_dates
-from fundattrib.fund import ShareClass, run_fund
-from fundattrib.portfolio import build_strategy
-from fundattrib.share import share_fees, share_fraction, transpose
+from fundshadow import decompose, holdings, lagged_prices, valuation_dates
+from fundshadow.fund import ShareClass, run_fund
+from fundshadow.portfolio import build_strategy
+from fundshadow.share import share_fees, share_fraction, transpose
 from test_fund import DATES, executions, market
 
 # a split and a cash dividend between two weekly valuation dates (a Wednesday and a Tuesday)

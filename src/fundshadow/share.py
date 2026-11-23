@@ -15,8 +15,8 @@ plus the fees charged to the share (Proposition 3).
 import numpy as np
 import pandas as pd
 
-from fundattrib.attribution import holdings
-from fundattrib.portfolio import Strategy
+from fundshadow.attribution import holdings
+from fundshadow.portfolio import Strategy
 
 
 def share_fraction(history, share_class, shares_held=1.0):

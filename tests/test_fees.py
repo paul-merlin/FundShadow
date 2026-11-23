@@ -3,10 +3,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from fundattrib import decompose
-from fundattrib.fees import PerformanceFee, PerformanceProvision
-from fundattrib.fund import ShareClass, run_fund
-from fundattrib.share import share_fees, share_fraction, transpose
+from fundshadow import decompose
+from fundshadow.fees import PerformanceFee, PerformanceProvision
+from fundshadow.fund import ShareClass, run_fund
+from fundshadow.share import share_fees, share_fraction, transpose
 from test_fund import DATES, fund, market
 
 YEARS = pd.DatetimeIndex(['2019-12-31'] + ['{}-12-31'.format(y) for y in range(2020, 2026)])

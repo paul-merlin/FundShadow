@@ -3,10 +3,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from fundattrib import decompose, holdings
-from fundattrib.fund import ShareClass, run_fund
-from fundattrib.portfolio import build_strategy, corporate_trades
-from fundattrib.share import share_fees, share_fraction, transpose
+from fundshadow import decompose, holdings
+from fundshadow.fund import ShareClass, run_fund
+from fundshadow.portfolio import build_strategy, corporate_trades
+from fundshadow.share import share_fees, share_fraction, transpose
 
 DATES = pd.bdate_range('2021-01-04', periods=80)
 
@@ -132,7 +132,7 @@ def test_orders_at_official_nav_create_the_given_shares():
 @pytest.mark.parametrize('seed', range(3))
 @pytest.mark.parametrize('days', [0, 3])
 def test_flow_split_is_a_partition(seed, days):
-    from fundattrib import split_flows
+    from fundshadow import split_flows
     strategy, history, _ = fund(seed)
     window = pd.Timedelta(hours=12) if days == 0 else pd.Timedelta(days=days)
     split = split_flows(strategy, history.centralisations(), window=window)

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from fundattrib.attribution import holdings
+from fundshadow.attribution import holdings
 
 
 def flow_driven_trades(trades, closes, flows, ratios=None, window=pd.Timedelta(hours=12)):
@@ -22,9 +22,9 @@ def flow_driven_trades(trades, closes, flows, ratios=None, window=pd.Timedelta(h
     The first centralisation (the launch of the fund) and corporate action trades are left aside. FX settlement legs
     are valued at the close and carry no PnL, they are left aside too.
 
-    :param trades: trades of the investment strategy, as for :func:`fundattrib.decompose`. The optional columns
+    :param trades: trades of the investment strategy, as for :func:`fundshadow.decompose`. The optional columns
         ``corporate``, ``fx_leg`` (booleans) and ``costs`` (explicit costs) are used when present.
-    :param closes: close prices, as for :func:`fundattrib.decompose`
+    :param closes: close prices, as for :func:`fundshadow.decompose`
     :param flows: DataFrame indexed by centralisation times (valuation dates) with the columns ``flow`` (net flow in
         the fund currency) and ``aum`` (fund value after centralisation)
     :param window: time between the announcement of the flows and the centralisation
@@ -109,11 +109,11 @@ def split_flows(strategy, centralisations, window=pd.Timedelta(hours=12)):
     transfer of a balance in a foreign currency included). The two strategies partition the investment strategy:
     their trades add up to its trades, the transfers cancelling out.
 
-    :param strategy: the investment strategy (:class:`fundattrib.portfolio.Strategy`)
+    :param strategy: the investment strategy (:class:`fundshadow.portfolio.Strategy`)
     :param centralisations: flows and AuM after centralisation, see :func:`flow_driven_trades`
     :rtype: FlowSplit
     """
-    from fundattrib.portfolio import Strategy
+    from fundshadow.portfolio import Strategy
 
     trades = strategy.trades
     windows = flow_driven_trades(trades, strategy.closes, centralisations, strategy.ratios, window=window)

@@ -1,6 +1,6 @@
 """Asset side of the fund: from executions in local currency to a strategy in the fund currency (Section 2.1).
 
-A strategy is a set of trades in the fund currency, ready for :func:`fundattrib.decompose`:
+A strategy is a set of trades in the fund currency, ready for :func:`fundshadow.decompose`:
 
 * each execution becomes a trade of the asset at its net price (costs included) converted into the fund currency;
 * an execution settled in a foreign currency also opens or moves a balance in that currency. The balance is an asset
@@ -230,7 +230,7 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
     executions of the period before an ex-date are expressed in the units after the event (quantity times the ratio,
     price divided by it), so that the positions at the valuation dates are right.
 
-    :param dates: valuation dates (see :func:`fundattrib.valuation_dates`)
+    :param dates: valuation dates (see :func:`fundshadow.valuation_dates`)
     :param corporate_cash: currency in which the cash of corporate actions is settled. 'account' (default): in the
         local currency of the asset if the fund already holds an account in it, that is if an execution settled in
         that currency or a trade of that currency happened before, otherwise converted into the fund currency at the

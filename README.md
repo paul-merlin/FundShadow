@@ -1,23 +1,57 @@
-# fundattrib
+# FundShadow
 
-Transaction-based performance attribution of open-ended funds, from the fund to the investor, with the cost of
-investor flows.
+FundShadow rebuilds the NAV of an open-ended fund from its transactions, as a shadow NAV does, and attributes its
+performance down to the investor, including the cost of investor flows.
 
 Companion code of *Who Pays for Investor Flows? Transaction-Based Attribution of Fund Performance at the Investor
 Level* (P. Merlin, 2026). Work in progress.
 
-* `portfolio`: the investment strategy of the fund from its executions in local currency (settlement legs in foreign
-  currencies, corporate actions booked as fictitious trades, price lags of target funds).
-* `attribution`: exact decomposition of the PnL of any sub-strategy into execution and holding PnL (static and
-  timing), additive over any partition of the trades and over sub-periods.
-* `fund`: share classes, fees, centralisations and NAV, valued daily, weekly or monthly.
-* `fees`: performance fees (indexed asset, reference NAV or high-water mark, five-year catch-up of
-  underperformance), following the AFG-AFTI guide and the ESMA guidelines.
-* `share`: the share-portfolio, which carries the attribution over to the return of an investor without linking.
-* `flows`: trades driven by investor flows (perfect basket), dilution and implied swing factor.
+## What it does
+
+* `portfolio`: the investment strategy of the fund, as a set of trades in the fund currency, from its executions in
+  local currency: net prices (costs included), settlement legs in foreign currencies, corporate actions booked as
+  fictitious trades at the close of their ex-date, price lags of target funds.
+* `attribution`: exact decomposition of the PnL of any sub-strategy into execution and holding PnL, and of the holding
+  PnL into static and timing PnL, additive over any partition of the trades and over sub-periods; significance of the
+  timing PnL.
+* `fund`: share classes, management fees, observed charges, centralisations and NAV, valued daily, weekly or
+  monthly.
+* `fees`: performance fees provisioned at each NAV (indexed asset, reference NAV or high-water mark, against an index
+  and/or a hurdle, five-year catch-up of underperformance, crystallisation on redemptions), following the AFG-AFTI
+  guide and the ESMA guidelines.
+* `share`: the share-portfolio, which carries any attribution of the fund over to the return of one share, without
+  linking: the PnL of the transposed strategy minus the fees charged to the share is exactly the change of its NAV.
+* `flows`: the trades driven by investor flows (perfect basket), split from the conviction trades into two
+  strategies; the loss of the flow-driven strategy is the dilution borne by the investors in place.
+
+## Install and run
 
 ```
 python -m venv .venv
-.venv/Scripts/python -m pip install -e ".[test]"
+.venv/Scripts/python -m pip install -e ".[test]"      # .venv/bin/python on Linux and macOS
 .venv/Scripts/python -m pytest
+.venv/Scripts/python examples/walkthrough.py
 ```
+
+`examples/walkthrough.py` runs every step on an invented fund (`examples/make_data.py` writes its data to
+`examples/data`): six stocks in euros, pounds and Swiss francs, a dividend, a split, a euro class and a dollar class
+with a performance fee, and baskets traded at a spread when investors subscribe or redeem. It prints the attribution
+of the fund and of one share, checks that the change of NAV of the share is fully explained, and measures the
+dilution: about 18 basis points of the net flows, the spread and brokerage built into the data.
+
+## Data conventions
+
+* Valuation dates are timestamps at the close. A trade or a flow belongs to the first valuation date at or after its
+  timestamp: with valuation dates at midnight, give the trades of a day at midnight too, or give the valuation dates
+  with the time of the close.
+* Exchange rates are the value of one unit of each currency in a common numeraire (euros per unit, for instance).
+* Corporate actions are given by their ratio (close before / close after the ex-date), the shares obtained per share
+  held and the cash distributed; see `fundshadow.portfolio`.
+* Flows are numbers of shares created or cancelled, at the rebuilt NAV, or at the official NAV when it is given.
+
+The numbers of the paper were reproduced with this package from the confidential data of the two funds studied,
+which are not distributed.
+
+## Licence
+
+MIT, see `LICENSE`.

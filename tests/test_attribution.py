@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from fundattrib import COMPONENTS, aggregate, decompose, decompose_timeseries, holdings
+from fundshadow import COMPONENTS, aggregate, decompose, decompose_timeseries, holdings
 
 ADDITIVE_OVER_PERIODS = ['pnl_total', 'pnl_execution', 'pnl_holding']
 

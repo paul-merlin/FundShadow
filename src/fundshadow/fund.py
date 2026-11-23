@@ -7,7 +7,7 @@ At each valuation date ``t_j``, in this order:
 2. each class bears its own provisions: a management fee at the annual rate ``f`` accrued on the value of the class
    after the previous centralisation, compounded over calendar days,
    ``tau_{c,j} = V_{c,j-1} (1 - (1 - f) ** (days / 365))``, plus the change of its performance fee provision, if
-   any (:mod:`fundattrib.fees`), recomputed on the assets of the class net of the management fee;
+   any (:mod:`fundshadow.fees`), recomputed on the assets of the class net of the management fee;
 3. the NAV of the class is ``(o_{c,j-1} A_j - tau_{c,j}) X / N_{c,j-1}`` (Eq. 5), ``X`` being the price of one unit of
    the fund currency in the class currency;
 4. the orders are executed at that NAV (or at the NAV given with the flows, when reconciling with official NAVs),
@@ -22,14 +22,14 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from fundattrib.attribution import decompose_timeseries
-from fundattrib.fees import PerformanceFee, PerformanceProvision
+from fundshadow.attribution import decompose_timeseries
+from fundshadow.fees import PerformanceFee, PerformanceProvision
 
 
 @dataclass
 class ShareClass:
     """A share class: its currency, its annual management fee (0.007 for 0.70%), its initial price and its
-    performance fee (:class:`fundattrib.fees.PerformanceFee`, None for none)."""
+    performance fee (:class:`fundshadow.fees.PerformanceFee`, None for none)."""
     name: str
     currency: str
     fee: float = 0.0
@@ -60,7 +60,7 @@ class FundHistory:
 
     def centralisations(self):
         """Flows and AuM after centralisation at each date with a flow, as expected by
-        :func:`fundattrib.flow_driven_trades` (the first row is the launch)."""
+        :func:`fundshadow.flow_driven_trades` (the first row is the launch)."""
         flows = self.fund[['flow', 'aum']]
         return flows[flows['flow'] != 0]
 
@@ -95,7 +95,7 @@ def _class_fx(fx, dates, fund_currency, currency):
 def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None):
     """Value the fund and its share classes at every valuation date of the strategy.
 
-    :param strategy: investment strategy of the fund (:class:`fundattrib.portfolio.Strategy`)
+    :param strategy: investment strategy of the fund (:class:`fundshadow.portfolio.Strategy`)
     :param flows: DataFrame with columns ``timestamp``, ``share_class``, ``delta_shares`` (shares created, negative
         for a redemption; give subscriptions and redemptions of the same date on separate rows for the gross flows
         of the performance fees) and optionally ``nav``, the price of the orders in the class currency. Without it,
