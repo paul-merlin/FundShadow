@@ -108,7 +108,7 @@ def test_share_return_is_exactly_attributed_with_performance_fees(method, flows,
     history = run_fund(strategy, orders, [ShareClass('I', 'EUR', fee=0.01, performance_fee=performance)], fx, 'EUR')
     states = history.share_class('I')
     assert states['performance_fee'].abs().sum() > 0
-    np.testing.assert_allclose(states['fee'], states['management_fee'] + states['performance_fee'])
+    np.testing.assert_allclose(states['fee'], states['management_fee'] + states['performance_fee'] + states['charges'])
     # the provisions of the period are either still provisioned, or acquired at a crystallisation or a redemption
     assert states['performance_fee'].sum() == pytest.approx(states['crystallised'].sum()
                                                            + states['provision'].iloc[-1])

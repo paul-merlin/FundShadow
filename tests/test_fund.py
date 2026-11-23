@@ -149,3 +149,20 @@ def test_flow_split_is_a_partition(seed, days):
         assert flows['pnl_holding'] == pytest.approx(0.0, abs=1e-6)
     else:
         assert len(split.window) > 0
+
+
+def test_observed_charges_are_fees_of_the_share():
+    """Charges given as observed amounts (fees actually paid, rebates) are charged to the share like the modelled
+    fees: Proposition 3 still holds."""
+    strategy, _, fx = fund(4)
+    rng = np.random.default_rng(9)
+    flows = pd.DataFrame({'timestamp': [DATES[0], DATES[20], DATES[50]], 'share_class': 'I',
+                          'delta_shares': [3000.0, 500.0, -800.0]})
+    charges = pd.DataFrame({'timestamp': DATES[1:], 'share_class': 'I', 'amount': rng.normal(20, 30, len(DATES) - 1)})
+    history = run_fund(strategy, flows, [ShareClass('I', 'EUR', fee=0.007)], fx, 'EUR', charges=charges)
+    states = history.share_class('I')
+    assert states['charges'].sum() == pytest.approx(charges['amount'].sum())
+    whole = transpose(strategy, share_fraction(history, 'I'))
+    pnl = decompose(whole.trades, whole.closes, whole.ratios).total['pnl_total']
+    nav = states['value'] / states['shares']
+    assert pnl - share_fees(history, 'I').sum() == pytest.approx(nav.iloc[-1] - nav.iloc[0], rel=1e-9)

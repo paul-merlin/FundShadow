@@ -44,8 +44,8 @@ class FundHistory:
     ``fund`` is indexed by valuation date with the columns ``pnl`` (PnL of the strategy over the period), ``gross``
     (``A_j``), ``fees``, ``flow`` (net flow in the fund currency) and ``aum`` (``V_j``, after centralisation).
     ``classes`` has a (date, class) index with the columns ``fee`` (the charge of the period, fund currency: the
-    ``management_fee`` plus the ``performance_fee``, change of the performance fee provision, negative when it is
-    reversed), ``provision`` (performance fee provision after the flows), ``crystallised`` (performance fee acquired
+    ``management_fee``, plus the ``performance_fee``, change of the performance fee provision, negative when it is
+    reversed, plus the observed ``charges``), ``provision`` (performance fee provision after the flows), ``crystallised`` (performance fee acquired
     by the management company at the date, at the end of a financial year or on redemptions), ``nav`` (Eq. 5, before
     the flows, in the class currency), ``price`` (price at which the orders are executed), ``delta_shares``, ``flow`` (fund currency),
     ``shares`` (after centralisation), ``value`` (after centralisation, fund currency), ``ownership`` and ``fx``
@@ -92,15 +92,19 @@ def _class_fx(fx, dates, fund_currency, currency):
     return (rates[fund_currency] / rates[currency]).to_numpy()
 
 
-def run_fund(strategy, flows, share_classes, fx, fund_currency):
+def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None):
     """Value the fund and its share classes at every valuation date of the strategy.
 
     :param strategy: investment strategy of the fund (:class:`fundattrib.portfolio.Strategy`)
     :param flows: DataFrame with columns ``timestamp``, ``share_class``, ``delta_shares`` (shares created, negative
         for a redemption; give subscriptions and redemptions of the same date on separate rows for the gross flows
-        of the performance fees) and optionally ``nav``, the price of the orders in the class currency. Without it, orders
-        are executed at the rebuilt NAV. A flow belongs to the first valuation date at or after its timestamp.
+        of the performance fees) and optionally ``nav``, the price of the orders in the class currency. Without it,
+        orders are executed at the rebuilt NAV. A flow belongs to the first valuation date at or after its timestamp.
     :param share_classes: list of :class:`ShareClass`
+    :param charges: other charges of the classes, observed rather than modelled (fees actually provisioned by the
+        fund, rebates, interest...), as a DataFrame with columns ``timestamp``, ``share_class`` and ``amount`` (fund
+        currency, positive for a cost, negative for an income), booked at the first valuation date at or after their
+        timestamp, before the flows. They are in the ``fee`` column, and in its own ``charges`` column.
     :rtype: FundHistory
     """
     dates = strategy.dates
@@ -125,6 +129,13 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency):
                                                                          lambda x: x.sum(min_count=1)),
                                                       amount=('amount', lambda x: x.sum(min_count=1)))
     orders = orders.to_dict('index')
+    other = {}
+    if charges is not None and len(charges):
+        unknown = set(charges['share_class']) - set(classes)
+        if unknown:
+            raise ValueError('Unknown share classes: {}'.format(sorted(unknown)))
+        k = np.minimum(dates.searchsorted(pd.to_datetime(charges['timestamp']), side='left'), len(dates) - 1)
+        other = charges.assign(k=k).groupby(['k', 'share_class'])['amount'].sum().to_dict()
 
     pnl = decompose_timeseries(strategy.trades, strategy.closes, strategy.ratios)['pnl_total']
     pnl = pnl.reindex(dates).to_numpy()
@@ -153,8 +164,10 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency):
             gross_class = ownership[name] * gross - management + carried[name]
             state = performance.get(name)
             provision = state.accrue(k, gross_class * x, shares[name]) / x if state else 0.0
-            fee = management + provision - carried[name]
-            before = gross_class - provision
+            charge = other.get((k, name), 0.0)
+            performance_fee = provision - carried[name]
+            fee = management + performance_fee + charge
+            before = gross_class - provision - charge
             nav = before * x / shares[name] if shares[name] else np.nan
             order = orders.get((k, name), NO_ORDER)
             delta, amount = order['delta_shares'], order['amount']
@@ -176,8 +189,8 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency):
             shares[name] += delta
             fees += fee
             flow_total += flow
-            class_rows.append((date, name, fee, management, fee - management, carried[name], crystallised, nav, price,
-                               delta, flow, shares[name], value[name], x))
+            class_rows.append((date, name, fee, management, performance_fee, charge, carried[name],
+                               crystallised, nav, price, delta, flow, shares[name], value[name], x))
         aum = gross - fees + flow_total
         for name in names:
             ownership[name] = value[name] / aum if aum else 0.0
@@ -185,7 +198,7 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency):
 
     fund = pd.DataFrame(fund_rows, columns=['date', 'pnl', 'gross', 'fees', 'flow', 'aum']).set_index('date')
     history = pd.DataFrame(class_rows, columns=['date', 'share_class', 'fee', 'management_fee', 'performance_fee',
-                                                'provision', 'crystallised', 'nav', 'price', 'delta_shares', 'flow',
+                                                'charges', 'provision', 'crystallised', 'nav', 'price', 'delta_shares', 'flow',
                                                 'shares', 'value', 'fx']).set_index(['date', 'share_class'])
     history['ownership'] = history['value'] / fund['aum'].reindex(history.index.get_level_values('date')).to_numpy()
     return FundHistory(fund=fund, classes=history, share_classes=classes)
