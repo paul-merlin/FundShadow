@@ -58,6 +58,25 @@ class FundHistory:
         return flows[flows['flow'] != 0]
 
 
+def valuation_dates(days, frequency='D'):
+    """Valuation dates of a fund among the business days ``days``.
+
+    :param frequency: 'D' every business day, 'W' the last business day of each week ending on Friday ('W-THU'...
+        for another day), 'M' the last business day of each month
+    :return: the valuation dates, the first business day included (the launch date)
+
+    The fees are provisioned at each valuation date, over the calendar days since the previous one, whatever the
+    frequency.
+    """
+    days = pd.DatetimeIndex(days).unique().sort_values()
+    if frequency == 'D':
+        return days
+    if frequency == 'W':
+        frequency = 'W-FRI'
+    last = pd.Series(days, index=days).groupby(days.to_period(frequency)).max()
+    return pd.DatetimeIndex(last.to_numpy()).union(days[:1])
+
+
 def _class_fx(fx, dates, fund_currency, currency):
     rates = fx.reindex(fx.index.union(dates)).ffill().reindex(dates)
     return (rates[fund_currency] / rates[currency]).to_numpy()

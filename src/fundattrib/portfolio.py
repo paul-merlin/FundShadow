@@ -183,20 +183,65 @@ def corporate_trades(position, event, close_lc, spinoff_close_lc):
     return trades
 
 
-def build_strategy(executions, prices, fx, currencies, fund_currency, dates, corporate=None, corporate_cash='account'):
+def _offset(lag):
+    """Date offset of a price lag: an integer is a number of business days, 0 or None no lag."""
+    if lag is None or (isinstance(lag, (int, np.integer)) and lag == 0):
+        return None
+    if isinstance(lag, (int, np.integer)):
+        return pd.offsets.BDay(int(lag))
+    return pd.tseries.frequencies.to_offset(lag) if isinstance(lag, str) else lag
+
+
+def lagged_prices(prices, lags):
+    """Prices as known at the valuation of the fund.
+
+    The fund is valued with the last price known at its valuation: a target fund is often valued with its NAV of the
+    previous business day (lag 1), sometimes with its NAV of the day (lag 0) or of two days before (lag 2). The price
+    of an asset with the lag ``L`` dated ``d`` becomes known at ``d + L`` business days. A fund valued weekly or
+    monthly only has a price at its own valuation dates: until the next one, the fund keeps its last known price.
+
+    :param prices: close prices in local currency (NaN where the asset has no price, for instance between two NAVs
+        of a weekly fund)
+    :param lags: mapping from asset to its lag, an integer number of business days or a date offset; assets missing
+        from the mapping have no lag
+    """
+    if not lags:
+        return prices
+    columns = {}
+    for asset in prices.columns:
+        series = prices[asset]
+        offset = _offset(lags.get(asset, 0))
+        if offset is not None:
+            series = series.dropna()
+            series = pd.Series(series.to_numpy(), index=series.index + offset, name=asset)
+            series = series[~series.index.duplicated(keep='last')]
+        columns[asset] = series
+    return pd.DataFrame(columns).sort_index()
+
+
+def build_strategy(executions, prices, fx, currencies, fund_currency, dates, corporate=None, corporate_cash='account',
+                   lags=None):
     """Strategy of the fund from its executions and corporate actions.
 
-    Corporate actions of a date are processed at its close, on the position carried from the previous valuation
-    date, before the executions of that date. They are ignored when the position is zero.
+    Within a valuation period, executions and corporate actions are processed in the order of their dates. A
+    corporate action is processed at the close of its ex-date, on the position held before that day (the position
+    carried from the previous valuation date plus the executions of the period before the ex-date), before the
+    executions of the ex-date. It is ignored when that position is zero. When the fund is not valued every day, the
+    executions of the period before an ex-date are expressed in the units after the event (quantity times the ratio,
+    price divided by it), so that the positions at the valuation dates are right.
 
-    :param dates: valuation dates
+    :param dates: valuation dates (see :func:`fundattrib.valuation_dates`)
     :param corporate_cash: currency in which the cash of corporate actions is settled. 'account' (default): in the
         local currency of the asset if the fund already holds an account in it, that is if an execution settled in
         that currency or a trade of that currency happened before, otherwise converted into the fund currency at the
         close, as a custodian does; 'local': always in the local currency; 'fund': always in the fund currency.
+    :param lags: price lag by asset (see :func:`lagged_prices`), for instance 1 for a target fund whose NAV of the
+        previous day is the last one known at the valuation of the fund. The ex-dates of its corporate actions are
+        moved by the same lag.
     :rtype: Strategy
     """
     dates = pd.DatetimeIndex(dates)
+    prices = lagged_prices(prices, lags)
     closes = fund_closes(prices, fx, currencies, fund_currency, dates)
     fx_rate = fx.reindex(fx.index.union(dates)).ffill().reindex(dates)
     fx_rate = fx_rate.div(fx_rate[fund_currency], axis=0)
@@ -206,6 +251,11 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
         return Strategy(trades[TRADE_COLUMNS], closes, ratios)
 
     corporate = _corporate_frame(corporate)
+    if lags:
+        offsets = corporate['asset'].map(lambda asset: _offset(lags.get(asset, 0)))
+        corporate['date'] = [date if offset is None else date + offset
+                             for date, offset in zip(corporate['date'], offsets)]
+    corporate['date'] = pd.DatetimeIndex(corporate['date']).normalize()
     corporate['j'] = dates.searchsorted(corporate['date'], side='left')
     corporate = corporate[(corporate['j'] > 0) & (corporate['j'] < len(dates))]
     unknown = set(corporate['asset']) - set(closes.columns)
@@ -215,31 +265,62 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
     for row in corporate.itertuples():
         ratios.iat[row.j, ratios.columns.get_loc(row.asset)] *= row.ratio
 
+    # prices and exchange rates at the ex-dates, which may fall between two valuation dates
+    days = dates.union(pd.DatetimeIndex(corporate['date']).unique())
+    local = prices.reindex(prices.index.union(days)).ffill()
+    fx_daily = fx.reindex(fx.index.union(days)).ffill()
+    fx_daily = fx_daily.div(fx_daily[fund_currency], axis=0)
+
     # positions are carried date by date: corporate trades of a date depend on the trades before it
-    local = prices.reindex(prices.index.union(dates)).ffill().reindex(dates)
-    events = {j: list(group.itertuples()) for j, group in corporate.sort_values('j', kind='stable').groupby('j')}
+    events = {j: list(group.sort_values('date', kind='stable').itertuples()) for j, group in corporate.groupby('j')}
     trade_j = _valuation_index(dates, trades['timestamp'])
+    trade_day = pd.DatetimeIndex(trades['timestamp']).normalize()
     by_date = pd.DataFrame({'j': trade_j, 'asset': trades['asset'], 'quantity': trades['quantity']}).groupby(
         ['j', 'asset'])['quantity'].sum()
     traded = {j: group.droplevel(0).to_dict() for j, group in by_date.groupby(level=0)}
-    ratio_values, ratio_columns = ratios.to_numpy(), {a: k for k, a in enumerate(ratios.columns)}
+    # executions of the assets with corporate actions, by period, in the order of their dates
+    concerned = trades['asset'].isin(set(corporate['asset'])).to_numpy() & ~trades['fx_leg'].to_numpy()
+    in_period = {}
+    for row in np.flatnonzero(concerned)[np.argsort(trade_day[concerned], kind='stable')]:
+        in_period.setdefault((trade_j[row], trades['asset'].iat[row]), []).append(row)
+    factor = np.ones(len(trades))
+
     positions, rows = {}, []
     for j in range(len(dates)):
-        day = []
+        added, period_rows = {}, []
         for event in events.get(j, []):
-            position = positions.get(event.asset, 0.0)
+            asset = event.asset
+            moved = added.setdefault(asset, [])
+            for row in in_period.get((j, asset), []):
+                if row not in moved and trade_day[row] < event.date:
+                    positions[asset] = positions.get(asset, 0.0) + trades['quantity'].iat[row] * factor[row]
+                    moved.append(row)
+            # what the period already brought to the position is expressed in the units after the event
+            for row in moved:
+                factor[row] *= event.ratio
+            for row in period_rows:
+                if row[1] == asset:
+                    row[3] *= event.ratio
+                    row[4] /= event.ratio
+            position = positions.get(asset, 0.0)
+            positions[asset] = position * event.ratio
             if position == 0:
                 continue
-            spinoff_close = local[event.spinoff_asset].iat[j] if isinstance(event.spinoff_asset, str) else 0.0
-            day.extend(corporate_trades(position, event, local[event.asset].iat[j], spinoff_close))
-        for asset in positions:
-            if asset in ratio_columns:
-                positions[asset] *= ratio_values[j, ratio_columns[asset]]
-        for asset, quantity, _ in day:
-            positions[asset] = positions.get(asset, 0.0) + quantity
+            spinoff_close = local.at[event.date, event.spinoff_asset] if isinstance(event.spinoff_asset, str) else 0.0
+            for traded_asset, quantity, price in corporate_trades(position, event, local.at[event.date, asset],
+                                                                  spinoff_close):
+                positions[traded_asset] = positions.get(traded_asset, 0.0) + quantity
+                period_rows.append([event.date, traded_asset, j, quantity, price])
         for asset, quantity in traded.get(j, {}).items():
-            positions[asset] = positions.get(asset, 0.0) + quantity
-        rows.extend((dates[j], asset, j, quantity, price) for asset, quantity, price in day)
+            moved = added.get(asset, [])
+            positions[asset] = positions.get(asset, 0.0) + quantity - sum(trades['quantity'].iat[row] for row in moved)
+        rows.extend(period_rows)
+
+    rescaled = factor != 1.0
+    if rescaled.any():
+        trades = trades.copy()
+        trades.loc[rescaled, 'quantity'] *= factor[rescaled]
+        trades.loc[rescaled, 'price'] /= factor[rescaled]
 
     if rows:
         frame = pd.DataFrame(rows, columns=['timestamp', 'asset', 'j', 'quantity', 'net_lc'])
@@ -250,14 +331,16 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
         elif corporate_cash == 'local':
             in_fund = np.zeros(len(frame), bool)
         elif corporate_cash == 'account':
-            executed = trades[trades['fx_leg']]['asset'].tolist() + trades['asset'].tolist()
-            executed_j = np.concatenate([trade_j[trades['fx_leg'].to_numpy()], trade_j])
-            opening = pd.Series(executed_j, index=executed).groupby(level=0).min()
-            in_fund = (frame['j'] <= frame['currency'].map(opening).fillna(len(dates))).to_numpy()
+            legs = trades['fx_leg'].to_numpy()
+            opened = pd.Series(np.concatenate([trade_day[legs], trade_day]),
+                               index=trades['asset'][legs].tolist() + trades['asset'].tolist()).groupby(level=0).min()
+            opening = frame['currency'].map(opened)
+            in_fund = (opening.isna() | (frame['timestamp'] <= opening)).to_numpy()
         else:
             raise ValueError("corporate_cash must be 'account', 'local' or 'fund'")
         frame.loc[in_fund, 'settlement_currency'] = fund_currency
-        local_rate = fx_rate.to_numpy()[frame['j'].to_numpy(), [fx_rate.columns.get_loc(c) for c in frame['currency']]]
+        local_rate = np.array([fx_daily.at[day, currency] for day, currency in zip(frame['timestamp'],
+                                                                                  frame['currency'])])
         frame['fx'] = np.where(in_fund, local_rate, 1.0)
         frame['costs_lc'] = 0.0
         first_id = trades['execution'].max() + 1 if len(trades) else 0
