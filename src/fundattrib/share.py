@@ -26,10 +26,14 @@ def share_fraction(history, share_class, shares_held=1.0):
     return fraction.where(states['shares'] != 0, 0.0)
 
 
-def share_fees(history, share_class, shares_held=1.0):
-    """Fees charged to ``shares_held`` shares of the class at each valuation date, in the fund currency."""
+def share_fees(history, share_class, shares_held=1.0, component='fee'):
+    """Fees charged to ``shares_held`` shares of the class at each valuation date, in the fund currency.
+
+    :param component: 'fee' (all the fees), 'management_fee' or 'performance_fee' (change of the performance fee
+        provision)
+    """
     states = history.share_class(share_class)
-    return shares_held * states['fee'] / states['shares'].shift(1)
+    return shares_held * states[component] / states['shares'].shift(1)
 
 
 def transpose(strategy, fraction, tolerance=1e-14):
