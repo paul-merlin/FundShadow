@@ -21,11 +21,14 @@ Level* (P. Merlin, 2026). Work in progress.
 * `futures`: listed futures as assets funded by the cash of the fund, their variation and initial margins paid to
   the margin account of the clearing broker the next business day, with or without give-up, and their cash
   settlement at expiry; the margins called and not paid yet count in the exposure to the broker.
+* `forwards`: FX forwards as two zero-coupon legs valued at their discount factors (supplied, or from money market
+  rates): the execution PnL is the cost of the forward points dealt, the holding PnL the spot rate and the carry;
+  settled net or physically at maturity; the hedge ratio of a hedged share class.
 * `attribution`: exact decomposition of the PnL of any sub-strategy into execution and holding PnL, and of the holding
   PnL into static and timing PnL, additive over any partition of the trades and over sub-periods; significance of the
   timing PnL.
-* `fund`: share classes, management fees, observed charges, centralisations and NAV, valued daily, weekly or
-  monthly.
+* `fund`: share classes, management fees, observed charges, overlays of single classes (currency hedges),
+  centralisations and NAV, valued daily, weekly or monthly.
 * `fees`: performance fees provisioned at each NAV (indexed asset, reference NAV or high-water mark, against an index
   and/or a hurdle, five-year catch-up of underperformance, crystallisation on redemptions), following the AFG-AFTI
   guide and the ESMA guidelines.

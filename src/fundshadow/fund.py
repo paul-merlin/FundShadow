@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from fundshadow.attribution import decompose_timeseries
+from fundshadow.attribution import decompose_timeseries, holdings
 from fundshadow.fees import PerformanceFee, PerformanceProvision
 
 
@@ -41,13 +41,16 @@ class ShareClass:
 class FundHistory:
     """Result of :func:`run_fund`.
 
-    ``fund`` is indexed by valuation date with the columns ``pnl`` (PnL of the strategy over the period), ``gross``
-    (``A_j``), ``fees``, ``flow`` (net flow in the fund currency) and ``aum`` (``V_j``, after centralisation).
-    ``classes`` has a (date, class) index with the columns ``fee`` (the charge of the period, fund currency: the
-    ``management_fee``, plus the ``performance_fee``, change of the performance fee provision, negative when it is
-    reversed, plus the observed ``charges``), ``provision`` (performance fee provision after the flows), ``crystallised`` (performance fee acquired
-    by the management company at the date, at the end of a financial year or on redemptions), ``nav`` (Eq. 5, before
-    the flows, in the class currency), ``price`` (price at which the orders are executed), ``delta_shares``, ``flow`` (fund currency),
+    ``fund`` is indexed by valuation date with the columns ``pnl`` (PnL of the strategy and of the overlays over
+    the period), ``gross`` (``A_j``), ``fees``, ``flow`` (net flow in the fund currency), ``aum`` (``V_j``, after
+    centralisation) and ``overlay_value`` (value of the positions of the overlays).
+    ``classes`` has a (date, class) index with the columns ``overlay`` (PnL of the strategy of the class alone,
+    such as its currency hedge, fund currency), ``overlay_value`` (value of its positions), ``fee`` (the charge of
+    the period, fund currency: the ``management_fee``, plus the ``performance_fee``, change of the performance fee
+    provision, negative when it is reversed, plus the observed ``charges``), ``provision`` (performance fee
+    provision after the flows), ``crystallised`` (performance fee acquired by the management company at the date, at
+    the end of a financial year or on redemptions), ``nav`` (Eq. 5, before the flows, in the class currency),
+    ``price`` (price at which the orders are executed), ``delta_shares``, ``flow`` (fund currency),
     ``shares`` (after centralisation), ``value`` (after centralisation, fund currency), ``ownership`` and ``fx``
     (price of one unit of the fund currency in the class currency).
     """
@@ -58,10 +61,17 @@ class FundHistory:
     def share_class(self, name):
         return self.classes.xs(name, level='share_class')
 
-    def centralisations(self):
+    def centralisations(self, share_class=None):
         """Flows and AuM after centralisation at each date with a flow, as expected by
-        :func:`fundshadow.flow_driven_trades` (the first row is the launch)."""
-        flows = self.fund[['flow', 'aum']]
+        :func:`fundshadow.flow_driven_trades` (the first row is the launch).
+
+        Without ``share_class``, for the strategy of the fund: the AuM are the common assets, the net assets less the
+        value of the positions of the overlays, which are not invested in the strategy. With ``share_class``, for the
+        overlay of that class: its flows and its value."""
+        if share_class is None:
+            flows = self.fund[['flow', 'aum']].assign(aum=self.fund['aum'] - self.fund['overlay_value'])
+        else:
+            flows = self.share_class(share_class)[['flow', 'value']].rename(columns={'value': 'aum'})
         return flows[flows['flow'] != 0]
 
 
@@ -92,7 +102,30 @@ def _class_fx(fx, dates, fund_currency, currency):
     return (rates[fund_currency] / rates[currency]).to_numpy()
 
 
-def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None):
+def _period_pnl(strategy, dates):
+    """PnL of a strategy over each period, the trades of the first date belonging to the first period."""
+    if not strategy.dates.equals(dates):
+        raise ValueError('The strategies of the fund must have the same valuation dates')
+    if strategy.trades.empty:
+        return np.zeros(len(dates))
+    pnl = decompose_timeseries(strategy.trades, strategy.closes, strategy.ratios)['pnl_total']
+    pnl = pnl.reindex(dates).fillna(0.0).to_numpy()
+    period_pnl = np.diff(pnl, prepend=0.0)
+    period_pnl[0] = 0.0
+    if len(dates) > 1:
+        period_pnl[1] = pnl[1]  # the trades of the launch date belong to the first period
+    return period_pnl
+
+
+def _open_value(strategy, dates):
+    """Value of the positions of a strategy at each valuation date, in the fund currency."""
+    if strategy.trades.empty:
+        return np.zeros(len(dates))
+    held = holdings(strategy.trades, strategy.closes, strategy.ratios)
+    return (held * strategy.closes[held.columns]).sum(axis=1).reindex(dates).fillna(0.0).to_numpy()
+
+
+def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None, overlays=None):
     """Value the fund and its share classes at every valuation date of the strategy.
 
     :param strategy: investment strategy of the fund (:class:`fundshadow.portfolio.Strategy`)
@@ -105,6 +138,10 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None):
         fund, rebates, interest...), as a DataFrame with columns ``timestamp``, ``share_class`` and ``amount`` (fund
         currency, positive for a cost, negative for an income), booked at the first valuation date at or after their
         timestamp, before the flows. They are in the ``fee`` column, and in its own ``charges`` column.
+    :param overlays: strategies of single share classes, as a mapping from class to
+        :class:`fundshadow.portfolio.Strategy` on the same valuation dates: the currency hedge of a hedged class,
+        whose PnL is borne by that class only (column ``overlay``), the other PnL of the fund being shared by the
+        classes in proportion to their value.
     :rtype: FundHistory
     """
     dates = strategy.dates
@@ -137,11 +174,12 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None):
         k = np.minimum(dates.searchsorted(pd.to_datetime(charges['timestamp']), side='left'), len(dates) - 1)
         other = charges.assign(k=k).groupby(['k', 'share_class'])['amount'].sum().to_dict()
 
-    pnl = decompose_timeseries(strategy.trades, strategy.closes, strategy.ratios)['pnl_total']
-    pnl = pnl.reindex(dates).to_numpy()
-    period_pnl = np.diff(pnl, prepend=0.0)
-    period_pnl[0] = 0.0
-    period_pnl[1] = pnl[1] if len(dates) > 1 else 0.0  # the trades of the launch date belong to the first period
+    period_pnl = _period_pnl(strategy, dates)
+    unknown = set(overlays or {}) - set(classes)
+    if unknown:
+        raise ValueError('Overlays of unknown share classes: {}'.format(sorted(unknown)))
+    overlay_pnl = {name: _period_pnl(overlay, dates) for name, overlay in (overlays or {}).items()}
+    overlay_value = {name: _open_value(overlay, dates) for name, overlay in (overlays or {}).items()}
     days = np.diff(dates.to_numpy().astype('datetime64[D]')).astype(float)
 
     names = list(classes)
@@ -156,12 +194,15 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None):
     fund_rows, class_rows = [], []
     for k, date in enumerate(dates):
         gross = aum + period_pnl[k]
+        overlay_total = 0.0
         fees, flow_total = 0.0, 0.0
         for name in names:
             share_class = classes[name]
             x = rates[name][k]
             management = value[name] * (1.0 - (1.0 - share_class.fee) ** (days[k - 1] / 365.0)) if k > 0 else 0.0
-            gross_class = ownership[name] * gross - management + carried[name]
+            overlay = overlay_pnl[name][k] if name in overlay_pnl else 0.0
+            overlay_total += overlay
+            gross_class = ownership[name] * gross + overlay - management + carried[name]
             state = performance.get(name)
             provision = state.accrue(k, gross_class * x, shares[name]) / x if state else 0.0
             charge = other.get((k, name), 0.0)
@@ -189,16 +230,21 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None):
             shares[name] += delta
             fees += fee
             flow_total += flow
-            class_rows.append((date, name, fee, management, performance_fee, charge, carried[name],
-                               crystallised, nav, price, delta, flow, shares[name], value[name], x))
+            held_overlay = overlay_value[name][k] if name in overlay_value else 0.0
+            class_rows.append((date, name, overlay, held_overlay, fee, management, performance_fee, charge,
+                               carried[name], crystallised, nav, price, delta, flow, shares[name], value[name], x))
+        gross += overlay_total
         aum = gross - fees + flow_total
         for name in names:
             ownership[name] = value[name] / aum if aum else 0.0
-        fund_rows.append((date, period_pnl[k], gross, fees, flow_total, aum))
+        fund_rows.append((date, period_pnl[k] + overlay_total, gross, fees, flow_total, aum,
+                          sum(values[k] for values in overlay_value.values())))
 
-    fund = pd.DataFrame(fund_rows, columns=['date', 'pnl', 'gross', 'fees', 'flow', 'aum']).set_index('date')
-    history = pd.DataFrame(class_rows, columns=['date', 'share_class', 'fee', 'management_fee', 'performance_fee',
-                                                'charges', 'provision', 'crystallised', 'nav', 'price', 'delta_shares', 'flow',
-                                                'shares', 'value', 'fx']).set_index(['date', 'share_class'])
+    fund = pd.DataFrame(fund_rows, columns=['date', 'pnl', 'gross', 'fees', 'flow', 'aum', 'overlay_value']
+                        ).set_index('date')
+    history = pd.DataFrame(class_rows, columns=['date', 'share_class', 'overlay', 'overlay_value', 'fee',
+                                                'management_fee', 'performance_fee', 'charges', 'provision',
+                                                'crystallised', 'nav', 'price', 'delta_shares', 'flow', 'shares',
+                                                'value', 'fx']).set_index(['date', 'share_class'])
     history['ownership'] = history['value'] / fund['aum'].reindex(history.index.get_level_values('date')).to_numpy()
     return FundHistory(fund=fund, classes=history, share_classes=classes)

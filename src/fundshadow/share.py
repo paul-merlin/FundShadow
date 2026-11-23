@@ -10,7 +10,8 @@ centralisations. Any strategy of the fund is transposed into a strategy of the s
   These basket trades carry no execution PnL but change the exposure of the share.
 
 The PnL of the transposed strategies of any partition of the fund strategy add up to the change of NAV of the share,
-plus the fees charged to the share (Proposition 3).
+plus the fees charged to the share (Proposition 3). A share of a class with an overlay also holds ``1 / N_{c,j}`` of
+the overlay (:func:`overlay_fraction`).
 """
 import numpy as np
 import pandas as pd
@@ -24,6 +25,14 @@ def share_fraction(history, share_class, shares_held=1.0):
     states = history.share_class(share_class)
     fraction = shares_held * states['ownership'] / states['shares']
     return fraction.where(states['shares'] != 0, 0.0)
+
+
+def overlay_fraction(history, share_class, shares_held=1.0):
+    """Fraction of the overlay of the class (its currency hedge, see :func:`fundshadow.run_fund`) owned by
+    ``shares_held`` shares after each centralisation: the overlay belongs to the class alone. With it, the
+    share-portfolio of a hedged class is the transposed strategy of the fund plus the transposed overlay."""
+    shares = history.share_class(share_class)['shares']
+    return (shares_held / shares).where(shares != 0, 0.0)
 
 
 def share_fees(history, share_class, shares_held=1.0, component='fee'):
