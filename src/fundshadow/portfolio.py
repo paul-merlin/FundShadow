@@ -124,15 +124,17 @@ def execution_trades(executions, closes, fx_rate, currencies, fund_currency):
     executions = executions[executions['quantity'] != 0]
     dates = closes.index
     quantity = executions['quantity'].astype(float)
-    costs = executions['costs'].astype(float) if 'costs' in executions else pd.Series(0.0, executions.index)
+    costs = executions['costs'].astype(float).fillna(0.0) if 'costs' in executions else pd.Series(0.0, executions.index)
     currency = executions['asset'].map(lambda asset: currencies.get(asset, fund_currency))
-    settlement = (executions['settlement_currency'] if 'settlement_currency' in executions else currency)
+    settlement = (executions['settlement_currency'].fillna(currency) if 'settlement_currency' in executions
+                  else currency)
     trades_lc = pd.DataFrame({
         'timestamp': pd.to_datetime(executions['timestamp']).to_numpy(), 'asset': executions['asset'].to_numpy(),
         'j': _valuation_index(dates, executions['timestamp']), 'quantity': quantity.to_numpy(),
         # costs raise the price of a purchase and lower the price of a sale
         'net_lc': (executions['price'].astype(float) + costs / quantity).to_numpy(), 'costs_lc': costs.to_numpy(),
-        'fx': (executions['fx'].astype(float) if 'fx' in executions else pd.Series(1.0, executions.index)).to_numpy(),
+        'fx': (executions['fx'].astype(float).fillna(1.0) if 'fx' in executions
+               else pd.Series(1.0, executions.index)).to_numpy(),
         'currency': currency.to_numpy(), 'settlement_currency': settlement.to_numpy()})
     return _with_legs(trades_lc, closes, fx_rate, fund_currency, corporate=False, ids=np.arange(len(trades_lc)))
 

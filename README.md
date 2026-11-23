@@ -18,6 +18,9 @@ Level* (P. Merlin, 2026). Work in progress.
 * `cash`: cash accounts other than the fund's own cash (custodian, broker, margin and collateral accounts, in any
   currency) as assets valued at an accumulation index of their interest rate (ESTR - 10 bp...); cash transfers and
   margin calls as trades; the cash at risk by counterparty, unless segregated or netted, and the loss if it defaults.
+* `futures`: listed futures as assets funded by the cash of the fund, their variation and initial margins paid to
+  the margin account of the clearing broker the next business day, with or without give-up, and their cash
+  settlement at expiry; the margins called and not paid yet count in the exposure to the broker.
 * `attribution`: exact decomposition of the PnL of any sub-strategy into execution and holding PnL, and of the holding
   PnL into static and timing PnL, additive over any partition of the trades and over sub-periods; significance of the
   timing PnL.

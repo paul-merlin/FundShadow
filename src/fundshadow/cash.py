@@ -112,7 +112,8 @@ def transfer_executions(accounts, transfers, prices):
     :param transfers: DataFrame with columns ``timestamp``, ``source`` and ``destination`` (an account name, or a
         currency code for the fund's own cash in that currency) and ``amount`` (positive, in the currency of the
         accounts, which must be the same)
-    :param prices: prices of the accounts (:func:`account_prices`)
+    :param prices: prices of the accounts (:func:`account_prices`), up to the last valuation date: transfers after it
+        are not paid within the history, and are left out
     :return: executions for :func:`fundshadow.portfolio.build_strategy`, the units of the accounts bought or sold at
         their index
     """
@@ -121,6 +122,8 @@ def transfer_executions(accounts, transfers, prices):
     rows = []
     for transfer in transfers.itertuples():
         timestamp = pd.Timestamp(transfer.timestamp)
+        if timestamp > index.index[-1]:
+            continue
         legs = [(transfer.source, -1.0), (transfer.destination, 1.0)]
         currencies = {accounts[name].currency if name in accounts else name for name, _ in legs}
         if len(currencies) != 1:
@@ -135,23 +138,57 @@ def transfer_executions(accounts, transfers, prices):
     return pd.DataFrame(rows, columns=['timestamp', 'asset', 'quantity', 'price'])
 
 
-def exposures(strategy, accounts, aum=None):
+def exposures(strategy, accounts, aum=None, pending=None):
     """Balances of the accounts in the fund currency at each valuation date, and what is at risk by counterparty.
 
     :param strategy: strategy including the accounts (:func:`fundshadow.portfolio.build_strategy`)
     :param aum: net assets of the fund by date (``FundHistory.fund['aum']``), to express the exposures in percent
-    :return: DataFrame indexed by date with a column per account (``balance``), then per counterparty, the sum of its
-        unprotected accounts (``at_risk``) and, with ``aum``, its ratio to the net assets (``ratio``)
+    :param pending: margins called at a valuation date (column ``due``) and paid later (``timestamp``), from
+        :func:`fundshadow.futures.prepare_futures`. Until they are paid, the variation margins are claims on the
+        counterparty (gains) or debts netted against its accounts (losses), and the initial margins it returns are
+        claims on it; an initial margin not paid yet is not counted
+    :return: DataFrame indexed by date with a column per account (``balance``), then per counterparty, with
+        ``pending``, the transfers due (``pending``), the sum of its unprotected accounts and of the transfers due
+        (``at_risk``) and, with ``aum``, its ratio to the net assets (``ratio``)
     """
     names = [account.name for account in accounts]
     held = holdings(strategy.trades, strategy.closes, strategy.ratios).reindex(columns=names, fill_value=0.0)
     balance = held * strategy.closes.reindex(columns=names)
-    risky = {}
+    parties = sorted({account.counterparty for account in accounts})
+    at_risk = pd.DataFrame(0.0, index=balance.index, columns=parties)
     for account in accounts:
         if not account.protected:
-            risky.setdefault(account.counterparty, []).append(account.name)
-    at_risk = pd.DataFrame({party: balance[group].sum(axis=1) for party, group in risky.items()}, index=balance.index)
-    parts = {'balance': balance, 'at_risk': at_risk}
+            at_risk[account.counterparty] += balance[account.name]
+    parts = {'balance': balance}
+    if pending is not None and len(pending):
+        parts['pending'] = _pending(pending, accounts, strategy)
+        at_risk += parts['pending']
+    parts['at_risk'] = at_risk
     if aum is not None:
         parts['ratio'] = at_risk.div(aum.reindex(balance.index), axis=0)
     return pd.concat(parts, axis=1)
+
+
+def _pending(transfers, accounts, strategy):
+    """Margins called and not paid yet at each valuation date, by counterparty, in the fund currency: positive when
+    due by the counterparty, negative for the variation margins due to it."""
+    dates = strategy.closes.index
+    by_name = {account.name: account for account in accounts}
+    called = dates.searchsorted(pd.to_datetime(transfers['due']), side='left')
+    paid = dates.searchsorted(pd.to_datetime(transfers['timestamp']), side='left')
+    due = pd.DataFrame(0.0, index=dates, columns=sorted({account.counterparty for account in accounts}))
+    for transfer, start, end in zip(transfers.itertuples(), called, paid):
+        if getattr(transfer, 'margin', 'variation') == 'variation':
+            # a gain is paid to the account by the counterparty, a loss taken from it
+            account, sign = ((by_name[transfer.destination], 1.0) if transfer.destination in by_name
+                             else (by_name.get(transfer.source), -1.0))
+        elif transfer.source in by_name:
+            account, sign = by_name[transfer.source], 1.0  # an initial margin returned
+        else:
+            continue  # an initial margin not paid yet is not a debt of the fund on the default of the counterparty
+        if account is None:
+            continue
+        rows = np.arange(start, end)
+        fx = strategy.closes[account.currency].to_numpy()[rows] if account.currency in strategy.closes else 1.0
+        due.iloc[rows, due.columns.get_loc(account.counterparty)] += sign * transfer.amount * fx
+    return due
