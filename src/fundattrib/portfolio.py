@@ -38,7 +38,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-TRADE_COLUMNS = ['timestamp', 'asset', 'quantity', 'price', 'costs', 'corporate', 'fx_leg']
+TRADE_COLUMNS = ['timestamp', 'asset', 'quantity', 'price', 'costs', 'corporate', 'fx_leg', 'execution']
 
 
 @dataclass
@@ -47,7 +47,8 @@ class Strategy:
 
     ``trades`` has the columns of ``TRADE_COLUMNS``: ``price`` is the net price in the fund currency, ``costs`` the
     explicit costs in the fund currency (already in the net price), ``corporate`` flags the fictitious trades of
-    corporate actions and ``fx_leg`` the settlement legs in foreign currencies.
+    corporate actions, ``fx_leg`` the settlement legs in foreign currencies, and ``execution`` identifies the
+    execution (or corporate action trade) a trade comes from: a settlement leg has the id of its trade.
     """
     trades: pd.DataFrame
     closes: pd.DataFrame
@@ -91,7 +92,7 @@ def _valuation_index(dates, timestamps):
     return j
 
 
-def _with_legs(trades_lc, closes, fx_rate, fund_currency, corporate):
+def _with_legs(trades_lc, closes, fx_rate, fund_currency, corporate, ids):
     """Trades in the fund currency and their settlement legs.
 
     ``trades_lc`` holds ``j`` (valuation index), ``asset``, ``quantity``, ``net_lc`` (net price in the local
@@ -108,12 +109,13 @@ def _with_legs(trades_lc, closes, fx_rate, fund_currency, corporate):
         'quantity': trades_lc['quantity'].to_numpy(float),
         'price': trades_lc['net_lc'].to_numpy(float) * trades_lc['fx'].to_numpy(float) * settle_rate,
         'costs': trades_lc['costs_lc'].to_numpy(float) * trades_lc['fx'].to_numpy(float) * settle_rate,
-        'corporate': corporate, 'fx_leg': False})
+        'corporate': corporate, 'fx_leg': False, 'execution': ids})
     foreign = (trades_lc['settlement_currency'] != fund_currency).to_numpy() & (main['price'].to_numpy() != 0)
     legs = pd.DataFrame({
         'timestamp': timestamps[foreign], 'asset': trades_lc['settlement_currency'].to_numpy()[foreign],
         'quantity': -(trades_lc['net_lc'] * trades_lc['quantity'] * trades_lc['fx']).to_numpy(float)[foreign],
-        'price': settle_rate[foreign], 'costs': 0.0, 'corporate': corporate, 'fx_leg': True})
+        'price': settle_rate[foreign], 'costs': 0.0, 'corporate': corporate, 'fx_leg': True,
+        'execution': ids[foreign]})
     return pd.concat([main, legs], ignore_index=True)
 
 
@@ -132,7 +134,7 @@ def execution_trades(executions, closes, fx_rate, currencies, fund_currency):
         'net_lc': (executions['price'].astype(float) + costs / quantity).to_numpy(), 'costs_lc': costs.to_numpy(),
         'fx': (executions['fx'].astype(float) if 'fx' in executions else pd.Series(1.0, executions.index)).to_numpy(),
         'currency': currency.to_numpy(), 'settlement_currency': settlement.to_numpy()})
-    return _with_legs(trades_lc, closes, fx_rate, fund_currency, corporate=False)
+    return _with_legs(trades_lc, closes, fx_rate, fund_currency, corporate=False, ids=np.arange(len(trades_lc)))
 
 
 def _corporate_frame(corporate):
@@ -258,7 +260,9 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
         local_rate = fx_rate.to_numpy()[frame['j'].to_numpy(), [fx_rate.columns.get_loc(c) for c in frame['currency']]]
         frame['fx'] = np.where(in_fund, local_rate, 1.0)
         frame['costs_lc'] = 0.0
-        trades = pd.concat([trades, _with_legs(frame, closes, fx_rate, fund_currency, corporate=True)],
+        first_id = trades['execution'].max() + 1 if len(trades) else 0
+        trades = pd.concat([trades, _with_legs(frame, closes, fx_rate, fund_currency, corporate=True,
+                                               ids=first_id + np.arange(len(frame)))],
                            ignore_index=True)
     trades = trades.sort_values('timestamp', kind='stable').reset_index(drop=True)
     return Strategy(trades[TRADE_COLUMNS], closes, ratios)

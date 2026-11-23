@@ -1,4 +1,6 @@
 """Trades executed to absorb investor flows, dilution and implied swing factor (Section 3.3 of the paper)."""
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 
@@ -28,7 +30,8 @@ def flow_driven_trades(trades, closes, flows, ratios=None, window=pd.Timedelta(h
     :param window: time between the announcement of the flows and the centralisation
     :return: the trades of the windows, with the centralisation they belong to, the flow-driven quantity
         ``sr_quantity``, its PnL against the close ``sr_pnl`` (costs included, negative for a dilution) and its
-        explicit costs ``sr_costs``
+        explicit costs ``sr_costs``. Over windows longer than a day, ``sr_pnl`` leaves aside the FX PnL of the
+        settlement balances in foreign currencies: :func:`split_flows` includes it.
     :rtype: pandas.DataFrame
     """
     flows = flows.sort_index()
@@ -73,3 +76,79 @@ def flow_driven_trades(trades, closes, flows, ratios=None, window=pd.Timedelta(h
     window_trades['sr_costs'] = fraction * costs
     window_trades['flow'], window_trades['aum'] = flow, aum
     return window_trades
+
+
+@dataclass
+class FlowSplit:
+    """Partition of the investment strategy by motive (:func:`split_flows`).
+
+    ``flow_driven`` is the subscription-redemption strategy: the flow-driven part of the executions of the windows,
+    with their settlement legs, transferred to the conviction strategy at the close. It is empty after each
+    centralisation, so its PnL is its execution PnL, minus the dilution. ``conviction`` holds everything else and
+    the transfers, so it holds the same positions as the fund. ``window`` is the output of
+    :func:`flow_driven_trades`.
+    """
+    flow_driven: object
+    conviction: object
+    window: pd.DataFrame
+
+    def dilution(self):
+        """Dilution by centralisation, the loss of the flow-driven strategy (positive for a loss of the shareholders
+        in place). Over windows longer than a day, it includes the FX PnL of the settlement balances, which the
+        ``sr_pnl`` of :func:`flow_driven_trades` leaves aside."""
+        trades = self.flow_driven.trades
+        return (trades['quantity'] * trades['price']).groupby(trades['centralisation']).sum()
+
+
+def split_flows(strategy, centralisations, window=pd.Timedelta(hours=12)):
+    """Split the investment strategy into a flow-driven and a conviction strategy (Section 3.3).
+
+    Each execution of a window is split into its flow-driven part ``theta * q`` and its conviction part, at the same
+    price, with the costs and the settlement leg split in the same proportion. At the close of the centralisation, the
+    flow-driven strategy sells its positions to the conviction strategy at the close price, without costs (the
+    transfer of a balance in a foreign currency included). The two strategies partition the investment strategy:
+    their trades add up to its trades, the transfers cancelling out.
+
+    :param strategy: the investment strategy (:class:`fundattrib.portfolio.Strategy`)
+    :param centralisations: flows and AuM after centralisation, see :func:`flow_driven_trades`
+    :rtype: FlowSplit
+    """
+    from fundattrib.portfolio import Strategy
+
+    trades = strategy.trades
+    windows = flow_driven_trades(trades, strategy.closes, centralisations, strategy.ratios, window=window)
+    windows = windows[windows['sr_quantity'] != 0]
+    fraction = pd.Series(0.0, index=trades.index)
+    fraction[windows.index] = (windows['sr_quantity'] / windows['quantity']).to_numpy()
+    centralisation = pd.Series(pd.NaT, index=trades.index, dtype='datetime64[ns]')
+    centralisation[windows.index] = windows['centralisation'].to_numpy()
+    if 'execution' in trades:
+        # settlement legs follow their execution
+        by_execution = pd.DataFrame({'execution': trades['execution'], 'fraction': fraction,
+                                     'centralisation': centralisation})[~trades['fx_leg']]
+        by_execution = by_execution[by_execution['fraction'] != 0].set_index('execution')
+        legs = trades['fx_leg'] & trades['execution'].isin(by_execution.index)
+        fraction[legs] = trades.loc[legs, 'execution'].map(by_execution['fraction']).to_numpy()
+        centralisation[legs] = trades.loc[legs, 'execution'].map(by_execution['centralisation']).to_numpy()
+
+    split = fraction != 0
+    flow_part = trades[split].assign(quantity=trades['quantity'][split] * fraction[split],
+                                     costs=trades['costs'][split] * fraction[split], transfer=False,
+                                     centralisation=centralisation[split])
+    closes = strategy.closes
+    j = closes.index.get_indexer(centralisation[split])
+    transfer = flow_part.assign(
+        timestamp=centralisation[split].to_numpy(), quantity=-flow_part['quantity'],
+        price=closes.to_numpy()[j, [closes.columns.get_loc(asset) for asset in flow_part['asset']]],
+        costs=0.0, transfer=True)
+    conviction = trades.assign(quantity=trades['quantity'] * (1 - fraction), costs=trades['costs'] * (1 - fraction),
+                               transfer=False)
+    conviction = conviction[conviction['quantity'] != 0]
+    received = transfer.assign(quantity=-transfer['quantity']).drop(columns='centralisation')
+
+    def strategy_of(parts):
+        frame = pd.concat(parts, ignore_index=True).sort_values('timestamp', kind='stable').reset_index(drop=True)
+        return Strategy(frame, strategy.closes, strategy.ratios)
+
+    return FlowSplit(flow_driven=strategy_of([flow_part, transfer]), conviction=strategy_of([conviction, received]),
+                     window=windows)
