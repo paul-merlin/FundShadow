@@ -24,6 +24,9 @@ Level* (P. Merlin, 2026). Work in progress.
 * `forwards`: FX forwards as two zero-coupon legs valued at their discount factors (supplied, or from money market
   rates): the execution PnL is the cost of the forward points dealt, the holding PnL the spot rate and the carry;
   settled net or physically at maturity; the hedge ratio of a hedged share class.
+* `options`: listed options valued at their supplied prices or with QuantLib (Black-76 on a future,
+  Black-Scholes-Merton on a stock or an index, finite differences for American options and discrete dividends), their
+  delta exposure, and their exercise, cash or physical, at expiry or before (exercises and assignments).
 * `attribution`: exact decomposition of the PnL of any sub-strategy into execution and holding PnL, and of the holding
   PnL into static and timing PnL, additive over any partition of the trades and over sub-periods; significance of the
   timing PnL.
