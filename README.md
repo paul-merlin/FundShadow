@@ -6,6 +6,11 @@ performance down to the investor, including the cost of investor flows.
 Companion code of *Who Pays for Investor Flows? Transaction-Based Attribution of Fund Performance at the Investor
 Level* (P. Merlin, 2026). Work in progress.
 
+* [docs/conventions.md](docs/conventions.md): how the fund is represented, and how each instrument (bonds, cash,
+  futures, forwards, options, swaps, CDS) is reduced to the same engine of trades, closes and events.
+* [docs/paper_map.md](docs/paper_map.md): each equation and proposition of the paper, and the function that computes
+  it.
+
 ## What it does
 
 * `portfolio`: the investment strategy of the fund, as a set of trades in the fund currency, from its executions in
