@@ -51,8 +51,11 @@ class FundHistory:
     provision after the flows), ``crystallised`` (performance fee acquired by the management company at the date, at
     the end of a financial year or on redemptions), ``nav`` (Eq. 5, before the flows, in the class currency),
     ``price`` (price at which the orders are executed), ``delta_shares``, ``flow`` (fund currency),
-    ``shares`` (after centralisation), ``value`` (after centralisation, fund currency), ``ownership`` and ``fx``
-    (price of one unit of the fund currency in the class currency).
+    ``shares`` (after centralisation), ``value`` (after centralisation, fund currency), ``ownership``, ``fx``
+    (price of one unit of the fund currency in the class currency) and, per share in the class currency before the
+    flows, ``gross_nav`` (the NAV before the performance fee provision), ``hwm`` (the high-water mark grown at the
+    reference indicator, for the method 'hwm') and ``crystallisation`` (True when the provision is crystallised at
+    the date, the end of a financial year).
     """
     fund: pd.DataFrame
     classes: pd.DataFrame
@@ -210,16 +213,30 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None, ov
             fee = management + performance_fee + charge
             before = gross_class - provision - charge
             nav = before * x / shares[name] if shares[name] else np.nan
+            # per share, before the flows: the NAV before the performance fee provision, the high-water mark grown at
+            # the reference indicator ('hwm'), and whether the provision is crystallised at the date
+            gross_nav = ((gross_class - charge) * x / shares[name]) if shares[name] else np.nan
+            hwm = (state.reference * state.reference_growth if state and state.launched and
+                   state.fee.method == 'hwm' else np.nan)
+            crystallisation = bool(state and state.launched and shares[name] and state.year_end[k]
+                                   and date >= state.first)
+            # with equalisation, subscriptions pay the NAV before the provision (after a crystallisation, the NAV)
+            entry = nav
+            if state and state.fee.equalisation and shares[name] and not crystallisation:
+                entry = gross_nav
             order = orders.get((k, name), NO_ORDER)
             delta, amount = order['delta_shares'], order['amount']
             if np.isnan(amount):
-                amount = delta * (nav if shares[name] else share_class.initial_price) if delta else 0.0
+                if not shares[name]:
+                    amount = delta * share_class.initial_price if delta else 0.0
+                else:
+                    amount = order['subscribed'] * entry - order['redeemed'] * nav
             price = amount / delta if delta else np.nan
             if state:
                 # price of the subscriptions: the given NAV, otherwise the rebuilt one
                 subscription_price = order['subscribed_amount'] / order['subscribed'] if order['subscribed'] else 0.0
                 if np.isnan(subscription_price):
-                    subscription_price = nav if shares[name] else share_class.initial_price
+                    subscription_price = entry if shares[name] else share_class.initial_price
                 crystallised = state.settle(k, gross_class * x, provision * x, shares[name], order['subscribed'],
                                             order['redeemed'], subscription_price) / x
             else:
@@ -232,7 +249,8 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None, ov
             flow_total += flow
             held_overlay = overlay_value[name][k] if name in overlay_value else 0.0
             class_rows.append((date, name, overlay, held_overlay, fee, management, performance_fee, charge,
-                               carried[name], crystallised, nav, price, delta, flow, shares[name], value[name], x))
+                               carried[name], crystallised, nav, price, delta, flow, shares[name], value[name], x,
+                               gross_nav, hwm, crystallisation))
         gross += overlay_total
         aum = gross - fees + flow_total
         for name in names:
@@ -245,6 +263,7 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None, ov
     history = pd.DataFrame(class_rows, columns=['date', 'share_class', 'overlay', 'overlay_value', 'fee',
                                                 'management_fee', 'performance_fee', 'charges', 'provision',
                                                 'crystallised', 'nav', 'price', 'delta_shares', 'flow', 'shares',
-                                                'value', 'fx']).set_index(['date', 'share_class'])
+                                                'value', 'fx', 'gross_nav', 'hwm', 'crystallisation']
+                           ).set_index(['date', 'share_class'])
     history['ownership'] = history['value'] / fund['aum'].reindex(history.index.get_level_values('date')).to_numpy()
     return FundHistory(fund=fund, classes=history, share_classes=classes)

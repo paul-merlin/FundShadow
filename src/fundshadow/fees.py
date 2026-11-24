@@ -61,6 +61,8 @@ class PerformanceFee:
     :param first_crystallisation: earliest crystallisation date, by default one year after the launch of the class
     :param flows: 'gross' (default) to count all the shares redeemed at a date, 'net' to count them net of the
         shares subscribed at the same date (a subscription and a redemption of the same investor then cancel out)
+    :param equalisation: for the method 'hwm', subscriptions pay the NAV before the provision, the provision per share
+        being an equalisation credit of the subscriber (see :mod:`fundshadow.equalisation`)
     """
     rate: float
     method: str = 'indexed'
@@ -72,12 +74,15 @@ class PerformanceFee:
     cap: float = None
     first_crystallisation: pd.Timestamp = None
     flows: str = 'gross'
+    equalisation: bool = False
 
     def __post_init__(self):
         if self.method not in ('indexed', 'reference_nav', 'hwm'):
             raise ValueError("method must be 'indexed', 'reference_nav' or 'hwm'")
         if self.flows not in ('gross', 'net'):
             raise ValueError("flows must be 'gross' or 'net'")
+        if self.equalisation and self.method != 'hwm':
+            raise ValueError("Equalisation applies to the method 'hwm'")
 
 
 class PerformanceProvision:

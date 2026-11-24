@@ -131,6 +131,10 @@ The models run on QuantLib (`pip install fundshadow[pricing]`):
 ## 7. Liability side
 
 * **Share classes** (`fund.ShareClass`): currency, management fee, initial price, performance fee (`fees`).
+* **Equalisation** (`equalisation`): with a high-water mark fee and `PerformanceFee(equalisation=True)`,
+  subscriptions pay the NAV before the provision, and `equalise` follows each subscription as a lot, with its credit
+  or its debit. The flows it returns (credits converted into shares, debits paid by redeeming shares) are added to
+  the flows of `run_fund`; they leave the NAV per share unchanged.
 * **Flows**: numbers of shares by class. They are executed at the rebuilt NAV, or at the official NAV when it is
   given (`flows['nav']`).
 * **Charges observed rather than modelled**: fees actually provisioned, rebates, interest. Pass them with
@@ -142,7 +146,8 @@ The models run on QuantLib (`pip install fundshadow[pricing]`):
 ## 8. Known limits
 
 **Liability side**
-* Equalisation is not computed lot by lot.
+* Equalisation: whole lots only (a partial redemption of a lot is not followed), and the credits are
+  invested with the fund, as part of its provision.
 
 **Bonds**
 * No ex-coupon periods (gilts).

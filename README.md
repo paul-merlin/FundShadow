@@ -48,6 +48,9 @@ Level* (P. Merlin, 2026). Work in progress.
 * `fees`: performance fees provisioned at each NAV (indexed asset, reference NAV or high-water mark, against an index
   and/or a hurdle, five-year catch-up of underperformance, crystallisation on redemptions), following the AFG-AFTI
   guide and the ESMA guidelines.
+* `equalisation`: equalisation of a high-water mark performance fee, lot by lot: equalisation credits of the
+  subscriptions above the high-water mark, converted into shares at the crystallisation, and debits of those below
+  it, paid by redeeming shares, so that each investor pays the fee on its own performance.
 * `share`: the share-portfolio, which carries any attribution of the fund over to the return of one share, without
   linking: the PnL of the transposed strategy minus the fees charged to the share is exactly the change of its NAV.
 * `flows`: the trades driven by investor flows (perfect basket), split from the conviction trades into two
