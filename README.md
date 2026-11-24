@@ -27,6 +27,13 @@ Level* (P. Merlin, 2026). Work in progress.
 * `options`: listed options valued at their supplied prices or with QuantLib (Black-76 on a future,
   Black-Scholes-Merton on a stock or an index, finite differences for American options and discrete dividends), their
   delta exposure, and their exercise, cash or physical, at expiry or before (exercises and assignments).
+* `curves`: interest rate curves bootstrapped every day with QuantLib from market quotes (overnight indexed swaps
+  for ESTR, SOFR or SONIA; deposit and swaps for Euribor, discounted on the overnight curve), or supplied as zero
+  rates.
+* `swaps`: interest rate swaps (term or overnight floating leg) valued on these curves, single or dual curve, or at
+  supplied values; net coupons as distributions, unwinds at their value.
+* `credit`: credit default swaps valued from the spread of the reference entity (QuantLib) or at supplied values;
+  premiums received or paid, credit events settled at the recovery of the auction.
 * `attribution`: exact decomposition of the PnL of any sub-strategy into execution and holding PnL, and of the holding
   PnL into static and timing PnL, additive over any partition of the trades and over sub-periods; significance of the
   timing PnL.
