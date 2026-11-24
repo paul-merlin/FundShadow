@@ -4,7 +4,8 @@ FundShadow rebuilds the NAV of an open-ended fund from its transactions, as a sh
 performance down to the investor, including the cost of investor flows.
 
 Companion code of *Who Pays for Investor Flows? Transaction-Based Attribution of Fund Performance at the Investor
-Level* (P. Merlin, 2026). Work in progress.
+Level* (P. Merlin, 2026), [SSRN 7743858](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7743858). Work in
+progress.
 
 * [docs/conventions.md](docs/conventions.md): how the fund is represented, and how each instrument (bonds, cash,
   futures, forwards, options, swaps, CDS) is reduced to the same engine of trades, closes and events.
