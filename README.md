@@ -109,4 +109,6 @@ which are not distributed.
 
 ## Licence
 
-MIT, see `LICENSE`.
+Apache License 2.0, see `LICENSE`. Redistributions and derived works keep the attribution of `NOTICE`. The name
+FundShadow designates this implementation: a derived work may say that it is based on FundShadow, not that it is
+FundShadow.
