@@ -86,7 +86,8 @@ class PerformanceFee:
 
 
 class PerformanceProvision:
-    """State of the performance fee provision of a class along the valuation dates (used by :func:`run_fund`).
+    """State of the performance fee provision of a class along the valuation dates (used by
+    :func:`fundshadow.fund.run_fund`).
 
     At each valuation date, :meth:`accrue` gives the provision before the flows, then :meth:`settle` crystallises it
     at the end of a financial year and applies the flows of the date.

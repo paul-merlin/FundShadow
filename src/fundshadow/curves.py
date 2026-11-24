@@ -7,7 +7,8 @@ market (:func:`bootstrap`), which it reproduces exactly:
 * an overnight curve (ESTR, SOFR, SONIA) from the par rates of overnight indexed swaps of all maturities, the curve
   that discounts collateralised derivatives;
 * a Euribor curve (3 or 6 months) from the deposit of its tenor and the par rates of the swaps against it (fixed
-  leg annual, 30/360, modified following), discounted on the overnight curve when given (dual curve), on itself otherwise.
+  leg annual, 30/360, modified following), discounted on the overnight curve when given (dual curve), on itself
+  otherwise.
 
 Both give the discount factors at a date (``discount``) and the curve of a date for QuantLib (``quantlib``); a
 bootstrapped curve can be sampled into a :class:`ZeroCurve` to be saved or inspected (``zero_curve``).

@@ -15,3 +15,6 @@ dist/
 *.xls
 !examples/data/*.csv
 private/
+
+# documentation built locally
+docs/_build/

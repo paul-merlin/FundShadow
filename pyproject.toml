@@ -16,6 +16,7 @@ dependencies = ["numpy>=1.24", "pandas>=2.0"]
 [project.optional-dependencies]
 pricing = ["QuantLib>=1.32"]
 test = ["pytest>=7", "QuantLib>=1.32"]
+docs = ["sphinx>=7", "myst-parser>=2", "furo", "QuantLib>=1.32"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

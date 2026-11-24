@@ -21,7 +21,7 @@ before receives its credit and pays its debit with the proceeds of the redemptio
 
 The conversions and the redemptions of the crystallisations are flows of the class at its NAV, and leave the NAV
 per share unchanged (the provision of the method 'hwm' is computed per share): adding them to the flows of
-:func:`fundshadow.run_fund` gives the fund with its equalisation, exactly. The fee of the management company is
+:func:`fundshadow.fund.run_fund` gives the fund with its equalisation, exactly. The fee of the management company is
 then the fee crystallised by the class, plus the debits, minus the credits converted or paid back (``fees``).
 
 Usage::
@@ -42,7 +42,7 @@ class Equalisation:
 
     ``lots`` has a (date, lot) index with, per lot in the class currency: ``shares`` (after the flows of the date),
     ``credit`` and ``debit`` (per share, before the flows), ``value`` (the shares at the NAV plus the credit minus
-    the debit). ``flows`` are the flows of the crystallisations, for :func:`fundshadow.run_fund`. ``fees`` are the
+    the debit). ``flows`` are the flows of the crystallisations, for :func:`fundshadow.fund.run_fund`. ``fees`` are the
     adjustments of the fee of the management company by date, in the class currency: the debits paid, minus the
     credits converted into shares or paid back on a redemption.
     """
@@ -52,8 +52,8 @@ class Equalisation:
 
 
 def lots_from_flows(flows, share_class):
-    """One lot per subscription of ``share_class`` in ``flows`` (as for :func:`fundshadow.run_fund`), indexed by the
-    row of the flow."""
+    """One lot per subscription of ``share_class`` in ``flows`` (as for :func:`fundshadow.fund.run_fund`), indexed
+    by the row of the flow."""
     rows = flows[(flows['share_class'] == share_class) & (flows['delta_shares'] > 0)]
     return pd.DataFrame({'timestamp': pd.to_datetime(rows['timestamp']), 'shares': rows['delta_shares']},
                         index=rows.index)
@@ -62,7 +62,7 @@ def lots_from_flows(flows, share_class):
 def equalise(history, share_class, lots):
     """Equalisation credits and debits of the lots of ``share_class``.
 
-    :param history: result of :func:`fundshadow.run_fund`, the class having a performance fee of method 'hwm' with
+    :param history: result of :func:`fundshadow.fund.run_fund`, the class having a performance fee of method 'hwm' with
         ``equalisation=True``
     :param lots: DataFrame indexed by lot, with the columns ``timestamp`` (subscription), ``shares`` and optionally
         ``redemption`` (timestamp at which the whole lot is redeemed, NaT if never)

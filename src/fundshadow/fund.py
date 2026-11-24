@@ -39,7 +39,7 @@ class ShareClass:
 
 @dataclass
 class FundHistory:
-    """Result of :func:`run_fund`.
+    """Result of :func:`fundshadow.fund.run_fund`.
 
     ``fund`` is indexed by valuation date with the columns ``pnl`` (PnL of the strategy and of the overlays over
     the period), ``gross`` (``A_j``), ``fees``, ``flow`` (net flow in the fund currency), ``aum`` (``V_j``, after
@@ -66,7 +66,7 @@ class FundHistory:
 
     def centralisations(self, share_class=None):
         """Flows and AuM after centralisation at each date with a flow, as expected by
-        :func:`fundshadow.flow_driven_trades` (the first row is the launch).
+        :func:`fundshadow.flows.flow_driven_trades` (the first row is the launch).
 
         Without ``share_class``, for the strategy of the fund: the AuM are the common assets, the net assets less the
         value of the positions of the overlays, which are not invested in the strategy. With ``share_class``, for the

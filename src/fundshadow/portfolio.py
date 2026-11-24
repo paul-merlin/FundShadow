@@ -1,6 +1,6 @@
 """Asset side of the fund: from executions in local currency to a strategy in the fund currency (Section 2.1).
 
-A strategy is a set of trades in the fund currency, ready for :func:`fundshadow.decompose`:
+A strategy is a set of trades in the fund currency, ready for :func:`fundshadow.attribution.decompose`:
 
 * each execution becomes a trade of the asset at its net price (costs included) converted into the fund currency;
 * an execution settled in a foreign currency also opens or moves a balance in that currency. The balance is an asset
@@ -29,9 +29,9 @@ Inputs
     the settlement currency at execution, 1 by default).
 ``corporate``
     DataFrame of corporate actions with columns ``date``, ``asset``, ``ratio`` (close before / close after the
-    ex-date) and optionally ``obtained`` (shares held after the event per share held before, 1 by default: ``ratio`` for a split),
-    ``cash`` (``1 + cash distributed / close after``, 1 by default), ``spinoff_asset`` and ``spinoff_obtained``
-    (shares of the spun-off asset received per share held). See :func:`corporate_trades`.
+    ex-date) and optionally ``obtained`` (shares held after the event per share held before, 1 by default:
+    ``ratio`` for a split), ``cash`` (``1 + cash distributed / close after``, 1 by default), ``spinoff_asset`` and
+    ``spinoff_obtained`` (shares of the spun-off asset received per share held). See :func:`corporate_trades`.
 """
 from dataclasses import dataclass
 
@@ -232,7 +232,7 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
     executions of the period before an ex-date are expressed in the units after the event (quantity times the ratio,
     price divided by it), so that the positions at the valuation dates are right.
 
-    :param dates: valuation dates (see :func:`fundshadow.valuation_dates`)
+    :param dates: valuation dates (see :func:`fundshadow.fund.valuation_dates`)
     :param corporate_cash: currency in which the cash of corporate actions is settled. 'account' (default): in the
         local currency of the asset if the fund already holds an account in it, that is if an execution settled in
         that currency or a trade of that currency happened before, otherwise converted into the fund currency at the
@@ -262,7 +262,8 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
     corporate = corporate[(corporate['j'] > 0) & (corporate['j'] < len(dates))]
     unknown = set(corporate['asset']) - set(closes.columns)
     if unknown & set(trades['asset']):
-        raise ValueError('Corporate actions on assets without prices: {}'.format(sorted(unknown & set(trades['asset']))))
+        raise ValueError('Corporate actions on assets without prices: {}'.format(
+            sorted(unknown & set(trades['asset']))))
     corporate = corporate[~corporate['asset'].isin(unknown)]  # never held
     for row in corporate.itertuples():
         ratios.iat[row.j, ratios.columns.get_loc(row.asset)] *= row.ratio

@@ -20,8 +20,9 @@ value is computed with the ISDA standard model (QuantLib), which converts the qu
 date, a flat hazard rate is implied from the quoted spread (``spreads``), the spread at which a new contract is worth
 nothing net of the accrued premium, with the recovery assumed by the market (40% for the indices and senior debt), on
 the discount curve; an index is valued as a single name on its spread, as the market quotes it. The accrued premium
-runs to the day after the date (the step-in date of a trade), the day of the maturity included. An index quoted in price (CDX High
-Yield) is valued from its price (``prices``): ``price - 100`` plus the accrued premium for the seller.
+runs to the day after the date (the step-in date of a trade), the day of the maturity included. An index quoted in
+price (CDX High Yield) is valued from its price (``prices``): ``price - 100`` plus the accrued premium for the
+seller.
 
 The notional of a CDS sold is its exposure to the reference entities, as for a bond.
 
@@ -164,7 +165,8 @@ def _on(series, dates):
 
 def cds_prices(contracts, dates, discount=None, values=None):
     """Prices of the CDS per unit of notional, ``1 + value / 100``, at ``dates``; at maturity, the redemption value
-    with the last premium; from the credit event of a single name, its settlement price (:meth:`default_price`).
+    with the last premium; from the credit event of a single name, its settlement price
+    (:meth:`CreditDefaultSwap.default_price`).
 
     :param values: supplied values per 100 of notional for the side held, accrued premium included, one column per
         CDS, which take priority

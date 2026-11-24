@@ -22,9 +22,9 @@ def flow_driven_trades(trades, closes, flows, ratios=None, window=pd.Timedelta(h
     The first centralisation (the launch of the fund) and corporate action trades are left aside. FX settlement legs
     are valued at the close and carry no PnL, they are left aside too.
 
-    :param trades: trades of the investment strategy, as for :func:`fundshadow.decompose`. The optional columns
-        ``corporate``, ``fx_leg`` (booleans) and ``costs`` (explicit costs) are used when present.
-    :param closes: close prices, as for :func:`fundshadow.decompose`
+    :param trades: trades of the investment strategy, as for :func:`fundshadow.attribution.decompose`. The optional
+        columns ``corporate``, ``fx_leg`` (booleans) and ``costs`` (explicit costs) are used when present.
+    :param closes: close prices, as for :func:`fundshadow.attribution.decompose`
     :param flows: DataFrame indexed by centralisation times (valuation dates) with the columns ``flow`` (net flow in
         the fund currency) and ``aum`` (fund value after centralisation)
     :param window: time between the announcement of the flows and the centralisation

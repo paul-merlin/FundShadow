@@ -70,6 +70,14 @@ python -m venv .venv
 .venv/Scripts/python examples/fund_of_funds.py
 ```
 
+The documentation (conventions, map from the paper, examples, and the reference of every module, from the
+docstrings) builds with Sphinx:
+
+```
+.venv/Scripts/python -m pip install -e ".[docs]"
+.venv/Scripts/python -m sphinx -W docs docs/_build      # then open docs/_build/index.html
+```
+
 `examples/walkthrough.py` runs every step on an invented fund (`examples/make_data.py` writes its data to
 `examples/data`): six stocks in euros, pounds and Swiss francs, a dividend, a split, a euro class and a dollar class
 with a performance fee, and baskets traded at a spread when investors subscribe or redeem. It prints the attribution

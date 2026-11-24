@@ -115,7 +115,7 @@ def hedge_ratio(history, share_class, overlay):
     """Hedge ratio of a hedged share class at each valuation date: the value of the legs of its overlay in the
     currency of the class (forwards buying that currency) over the value of the class, both in the fund currency.
 
-    :param history: result of :func:`fundshadow.run_fund`
+    :param history: result of :func:`fundshadow.fund.run_fund`
     :param overlay: the strategy of the hedge of the class
     """
     from fundshadow.attribution import holdings

@@ -28,7 +28,7 @@ def share_fraction(history, share_class, shares_held=1.0):
 
 
 def overlay_fraction(history, share_class, shares_held=1.0):
-    """Fraction of the overlay of the class (its currency hedge, see :func:`fundshadow.run_fund`) owned by
+    """Fraction of the overlay of the class (its currency hedge, see :func:`fundshadow.fund.run_fund`) owned by
     ``shares_held`` shares after each centralisation: the overlay belongs to the class alone. With it, the
     share-portfolio of a hedged class is the transposed strategy of the fund plus the transposed overlay."""
     shares = history.share_class(share_class)['shares']
