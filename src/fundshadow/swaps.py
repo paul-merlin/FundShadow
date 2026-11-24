@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from fundshadow.bonds import FixedRateBond, FloatingRateBond, bond_events
-from fundshadow.curves import ZeroCurve  # noqa: F401 (re-exported)
+from fundshadow.curves import ZeroCurve, days  # noqa: F401 (ZeroCurve re-exported)
 
 
 @dataclass
@@ -56,65 +56,70 @@ class InterestRateSwap:
         """Coupons are paid to the party holding the swap at their payment date."""
         return pd.Timestamp(date)
 
-    def _floating_flows(self, date=None, curve=None):
-        """Floating coupons per 100 by payment date: fixed ones from the fixings, the others projected at ``date``
-        on ``curve`` (NaN without a curve)."""
-        leg = self.floating
-        flows = []
-        for (start, end), payment in zip(leg.periods, leg.payments):
-            if date is not None and payment <= date:
-                flows.append(np.nan)
-                continue
-            known = (leg._advance(start, -leg.fixing_days) if leg.rate == 'term' else end) <= (
-                leg.fixings.index[-1] if date is None else min(date, leg.fixings.index[-1]))
-            if known:
-                flows.append(leg._interest(start, end, end))
-            elif curve is None:
-                flows.append(np.nan)
-            else:
-                flows.append(self._projected(start, end, date, curve))
-        return pd.Series(flows, index=leg.payments).groupby(level=0).sum(min_count=1)
-
-    def _projected(self, start, end, date, curve):
-        """Coupon per 100 of a period not fixed at ``date``, from the forward rates of ``curve``."""
-        leg = self.floating
-        fraction = leg._year_fraction(start, end)
-        if leg.rate == 'term':  # fixed before the start of the period, which is after the date
-            factors = curve.discount(date, [start, end])
-            index = (factors[0] / factors[1] - 1.0) / fraction
-            if leg.index_floor is not None:
-                index = max(index, leg.index_floor)
-            return 100.0 * (index + leg.spread) * fraction
-        if start >= date:
-            factors = curve.discount(date, [start, end])
-            growth = factors[0] / factors[1]
-        else:  # compounded rate of the current period: the part observed, then the curve
-            observed = leg._interest(start, end, date) / 100.0 - leg.spread * leg._year_fraction(start, date)
-            factors = curve.discount(date, [date, end])
-            growth = (1.0 + observed) * factors[0] / factors[1]
-        return 100.0 * (growth - 1.0 + leg.spread * fraction)
-
     def cashflows(self):
         """Net coupons received per 100 of notional by payment date (NaN when not fixed yet), the last one including
         the redemption of the fictitious notional."""
-        floating = self._floating_flows()
+        floating = pd.Series(self._arrays()['amounts'], index=self.floating.payments).groupby(level=0).sum(
+            min_count=1)
         dates = self._fixed.index.union(floating.index)
         net = self._sign * (self._fixed.reindex(dates, fill_value=0.0) - floating.reindex(dates, fill_value=0.0))
         net.iloc[-1] += 100.0
         return net
 
+    def _arrays(self):
+        """Dates of the flows as days, the coupons known from the fixings, computed once."""
+        if getattr(self, '_cache', None) is None:
+            leg = self.floating
+            starts = days([start for start, _ in leg.periods])
+            ends = days([end for _, end in leg.periods])
+            if leg.rate == 'term':
+                observed = days([leg._advance(start, -leg.fixing_days) for start, _ in leg.periods])
+            else:
+                observed = ends
+            last = days([leg.fixings.index[-1]])[0]
+            amounts = np.array([leg._interest(start, end, end) if seen <= last else np.nan
+                                for (start, end), seen in zip(leg.periods, observed)])
+            self._cache = dict(
+                fixed_days=days(self._fixed.index), fixed=self._fixed.to_numpy(float), starts=starts, ends=ends,
+                payments=days(leg.payments), observed=observed, last=last, amounts=amounts,
+                fractions=np.array([leg._year_fraction(start, end) for start, end in leg.periods]))
+        return self._cache
+
     def value(self, date, discount, projection=None):
         """Value of the swap per 100 of notional at ``date`` for the fund: the net coupons paid after ``date``,
         discounted."""
         date = pd.Timestamp(date)
-        floating = self._floating_flows(date, projection or discount)
-        fixed = self._fixed[self._fixed.index > date]
-        floating = floating[floating.index > date]
-        dates = fixed.index.union(floating.index)
-        if dates.empty:
+        day = days([date])[0]
+        arrays, leg = self._arrays(), self.floating
+        fixed_alive = arrays['fixed_days'] > day
+        alive = arrays['payments'] > day
+        known = alive & (arrays['observed'] <= min(day, arrays['last']))
+        floating = np.where(known, arrays['amounts'], 0.0)
+        unknown = np.flatnonzero(alive & ~known)
+        if len(unknown):
+            curve = projection or discount
+            starts, ends = arrays['starts'][unknown], arrays['ends'][unknown]
+            factors = curve.discount_days(day, np.concatenate([np.maximum(starts, day), ends]))
+            growth = factors[:len(unknown)] / factors[len(unknown):]
+            fractions = arrays['fractions'][unknown]
+            if leg.rate == 'term':  # fixed before the start of the period, which is after the date
+                index = (growth - 1.0) / fractions
+                if leg.index_floor is not None:
+                    index = np.maximum(index, leg.index_floor)
+                floating[unknown] = 100.0 * (index + leg.spread) * fractions
+            else:
+                current = starts < day  # compounded rate of the current period: the part observed, then the curve
+                for k in np.flatnonzero(current):
+                    start, end = leg.periods[unknown[k]]
+                    observed = leg._interest(start, end, date) / 100.0 - leg.spread * leg._year_fraction(start, date)
+                    growth[k] *= 1.0 + observed
+                floating[unknown] = 100.0 * (growth - 1.0 + leg.spread * fractions)
+        targets = np.concatenate([arrays['fixed_days'][fixed_alive], arrays['payments'][alive]])
+        if not len(targets):
             return 0.0
-        net = fixed.reindex(dates, fill_value=0.0) - floating.reindex(dates, fill_value=0.0)
-        return self._sign * float((net.to_numpy() * discount.discount(date, dates)).sum())
+        factors = discount.discount_days(day, targets)
+        flows = np.concatenate([arrays['fixed'][fixed_alive], -floating[alive]])
+        return self._sign * float((flows * factors).sum())
 
 
 def swap_prices(swaps, dates, discount, projection=None, values=None):

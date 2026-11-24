@@ -15,6 +15,14 @@ bootstrapped curve can be sampled into a :class:`ZeroCurve` to be saved or inspe
 import numpy as np
 import pandas as pd
 
+SERIAL = 25569  # QuantLib serial number of 1 January 1970, day 0 of numpy
+
+
+def days(dates):
+    """Dates as integer days since 1 January 1970."""
+    return pd.DatetimeIndex(dates).to_numpy().astype('datetime64[D]').astype(np.int64)
+
+
 GRID = np.unique(np.concatenate([np.arange(1, 24) / 12, np.arange(8, 40) / 4, np.arange(10, 51)]))
 
 
@@ -37,19 +45,26 @@ class ZeroCurve:
     def __init__(self, rates):
         self.rates = rates.sort_index()
         self.tenors = np.asarray(rates.columns, float)
+        self._days = days(self.rates.index)
+        self._values = self.rates.to_numpy(float)
+        self._nodes = np.concatenate([[0.0], self.tenors])
 
     def _row(self, date):
-        position = self.rates.index.searchsorted(pd.Timestamp(date), side='right') - 1
+        day = date if isinstance(date, (int, np.integer)) else days([date])[0]
+        position = np.searchsorted(self._days, day, side='right') - 1
         if position < 0:
-            raise ValueError('No curve before {:%Y-%m-%d}'.format(pd.Timestamp(date)))
-        return self.rates.iloc[position].to_numpy(float)
+            raise ValueError('No curve before {}'.format(np.datetime64(int(day), 'D')))
+        return self._values[position]
 
     def discount(self, date, targets):
         """Discount factors at ``date`` to the dates ``targets``."""
-        date = pd.Timestamp(date)
-        years = np.maximum((pd.DatetimeIndex(targets) - date).days.to_numpy() / 365.0, 0.0)
-        zeros = self._row(date)
-        logs = np.interp(years, np.concatenate([[0.0], self.tenors]), np.concatenate([[0.0], zeros * self.tenors]))
+        return self.discount_days(days([date])[0], days(targets))
+
+    def discount_days(self, day, targets):
+        """Discount factors at the day ``day`` to the days ``targets`` (integer days since 1970)."""
+        years = np.maximum((np.asarray(targets) - day) / 365.0, 0.0)
+        zeros = self._row(day)
+        logs = np.interp(years, self._nodes, np.concatenate([[0.0], zeros * self.tenors]))
         logs = np.where(years > self.tenors[-1], zeros[-1] * years, logs)
         return np.exp(-logs)
 
@@ -75,24 +90,25 @@ class BootstrappedCurve:
 
     def __init__(self, dates, curves):
         self.dates, self.curves = pd.DatetimeIndex(dates), curves
+        self._days = days(self.dates)
 
     def _curve(self, date):
-        position = self.dates.searchsorted(pd.Timestamp(date), side='right') - 1
+        day = date if isinstance(date, (int, np.integer)) else days([date])[0]
+        position = np.searchsorted(self._days, day, side='right') - 1
         if position < 0:
-            raise ValueError('No curve before {:%Y-%m-%d}'.format(pd.Timestamp(date)))
+            raise ValueError('No curve before {}'.format(np.datetime64(int(day), 'D')))
         return self.curves[position]
 
     def discount(self, date, targets):
         """Discount factors at ``date`` to the dates ``targets``."""
+        return self.discount_days(days([date])[0], days(targets))
+
+    def discount_days(self, day, targets):
+        """Discount factors at the day ``day`` to the days ``targets`` (integer days since 1970)."""
         ql = _ql()
-        curve = self._curve(date)
-        date = pd.Timestamp(date)
-
-        def factor(day):
-            return curve.discount(ql.Date(day.day, day.month, day.year))
-
-        start = factor(date)
-        return np.array([factor(max(target, date)) / start for target in pd.DatetimeIndex(targets)])
+        curve = self._curve(day)
+        start = curve.discount(ql.Date(int(day) + SERIAL))
+        return np.array([curve.discount(ql.Date(int(max(target, day)) + SERIAL)) / start for target in targets])
 
     def quantlib(self, date):
         """The curve at ``date`` as a QuantLib handle, seen from ``date``: the curve of the last date before it,

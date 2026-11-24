@@ -28,29 +28,38 @@ def swap(receive='fixed', coupon=0.01, fixings=FIXINGS, rate='term', day_count='
 
 
 def quantlib_value(day, rate=0.015):
-    """The same swap in QuantLib: VanillaSwap on Euribor 3 months, flat curve, coupons projected over their periods."""
+    """The same swap in QuantLib: VanillaSwap on Euribor 3 months, flat curve, coupons projected over their periods.
+    The evaluation date and the fixings of Euribor are global in QuantLib: they are restored after."""
     import QuantLib as ql
+    settings = ql.Settings.instance()
+    previous = settings.evaluationDate
     today = ql.Date(day.day, day.month, day.year)
-    ql.Settings.instance().evaluationDate = today
-    ql.IborCoupon.createAtParCoupons()
-    handle = ql.YieldTermStructureHandle(ql.FlatForward(today, rate, ql.Actual365Fixed(), ql.Continuous))
-    index = ql.Euribor3M(handle)
-    index.clearFixings()
-    for date, value in FIXINGS[FIXINGS.index <= day].items():
-        fixing = ql.Date(date.day, date.month, date.year)
-        if index.isValidFixingDate(fixing):
-            index.addFixing(fixing, value)
-    start, end = ql.Date(5, 1, 2022), ql.Date(5, 1, 2024)
+    index = None
+    try:
+        settings.evaluationDate = today
+        ql.IborCoupon.createAtParCoupons()
+        handle = ql.YieldTermStructureHandle(ql.FlatForward(today, rate, ql.Actual365Fixed(), ql.Continuous))
+        index = ql.Euribor3M(handle)
+        index.clearFixings()
+        for date, value in FIXINGS[FIXINGS.index <= day].items():
+            fixing = ql.Date(date.day, date.month, date.year)
+            if index.isValidFixingDate(fixing):
+                index.addFixing(fixing, value)
+        start, end = ql.Date(5, 1, 2022), ql.Date(5, 1, 2024)
 
-    def schedule(period):
-        return ql.Schedule(start, end, period, ql.TARGET(), ql.Unadjusted, ql.Unadjusted,
-                           ql.DateGeneration.Backward, False)
+        def schedule(period):
+            return ql.Schedule(start, end, period, ql.TARGET(), ql.Unadjusted, ql.Unadjusted,
+                               ql.DateGeneration.Backward, False)
 
-    instrument = ql.VanillaSwap(ql.VanillaSwap.Receiver, 100.0, schedule(ql.Period(ql.Annual)), 0.01,
-                                ql.Thirty360(ql.Thirty360.BondBasis), schedule(ql.Period(ql.Quarterly)), index, 0.0,
-                                ql.Actual360(), ql.Following)
-    instrument.setPricingEngine(ql.DiscountingSwapEngine(handle))
-    return instrument.NPV()
+        instrument = ql.VanillaSwap(ql.VanillaSwap.Receiver, 100.0, schedule(ql.Period(ql.Annual)), 0.01,
+                                    ql.Thirty360(ql.Thirty360.BondBasis), schedule(ql.Period(ql.Quarterly)), index,
+                                    0.0, ql.Actual360(), ql.Following)
+        instrument.setPricingEngine(ql.DiscountingSwapEngine(handle))
+        return instrument.NPV()
+    finally:
+        if index is not None:
+            index.clearFixings()
+        settings.evaluationDate = previous
 
 
 @pytest.mark.parametrize('day', ['2022-01-05', '2022-08-10', '2023-11-20'])
