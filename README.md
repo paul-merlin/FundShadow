@@ -16,10 +16,12 @@ Level* (P. Merlin, 2026). Work in progress.
 * `portfolio`: the investment strategy of the fund, as a set of trades in the fund currency, from its executions in
   local currency: net prices (costs included), settlement legs in foreign currencies, corporate actions booked as
   fictitious trades at the close of their ex-date, price lags of target funds.
-* `bonds`: fixed-rate bonds and floating-rate bonds (a term rate such as Euribor, or an overnight rate such as €STR
-  compounded over the period, plus a spread, from the history of the index), valued at their dirty price, orders in
-  price or in yield, coupons and redemption booked as corporate actions; accrued interest at the settlement date
-  (market convention) or at the valuation date (fund accounting). Needs QuantLib (`pip install fundshadow[pricing]`).
+* `bonds`: fixed-rate bonds, floating-rate bonds (a term rate such as Euribor, or an overnight rate such as €STR
+  compounded over the period, plus a spread, from the history of the index) and inflation-linked bonds (OAT€i,
+  BTP€i, TIPS: coupon and redemption indexed, floored at par), valued at their dirty price, orders in price or in
+  yield, coupons and redemption booked as corporate actions; ex-coupon periods (gilts), amortizing bonds and calls
+  exercised by the issuer; accrued interest at the settlement date (market convention) or at the valuation date
+  (fund accounting). Needs QuantLib (`pip install fundshadow[pricing]`).
 * `cash`: cash accounts other than the fund's own cash (custodian, broker, margin and collateral accounts, in any
   currency) as assets valued at an accumulation index of their interest rate (ESTR - 10 bp...); cash transfers and
   margin calls as trades; the cash at risk by counterparty, unless segregated or netted, and the loss if it defaults.
