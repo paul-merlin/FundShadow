@@ -60,6 +60,8 @@ python -m venv .venv
 .venv/Scripts/python -m pip install -e ".[test]"      # .venv/bin/python on Linux and macOS; installs QuantLib
 .venv/Scripts/python -m pytest
 .venv/Scripts/python examples/walkthrough.py
+.venv/Scripts/python examples/bond_fund.py
+.venv/Scripts/python examples/fund_of_funds.py
 ```
 
 `examples/walkthrough.py` runs every step on an invented fund (`examples/make_data.py` writes its data to
@@ -67,6 +69,16 @@ python -m venv .venv
 with a performance fee, and baskets traded at a spread when investors subscribe or redeem. It prints the attribution
 of the fund and of one share, checks that the change of NAV of the share is fully explained, and measures the
 dilution: about 18 basis points of the net flows, the spread and brokerage built into the data.
+
+Two more examples generate their own invented data:
+
+* `examples/bond_fund.py`: a bond fund with government bonds, a corporate FRN and Bund futures given up to a
+  clearing broker, and a dollar class hedged by monthly FX forwards. It prints the attribution by category, the
+  hedge ratio, the cash at risk with the clearing broker, the dilution, and checks Proposition 3 for one share of the
+  hedged class, hedge included.
+* `examples/fund_of_funds.py`: a fund of funds valued with the NAVs of its target funds of the day before, while it
+  trades them at the NAV of the day. Its flow-driven orders then gain or lose against the valuation, so the dilution
+  has either sign; valued without the lag, only the costs of the ETF trades remain.
 
 ## Data conventions
 

@@ -9,8 +9,11 @@ is the notional exposure of the fund.
 The cash moves with the margins, between the fund and its margin account with the clearing broker
 (:mod:`fundshadow.cash`):
 
-* the variation margin settles the PnL of the positions at every valuation date: it is a transfer of that PnL to the
-  margin account (from it for a loss), which does not change the value of the fund but moves its cash to the broker;
+* the variation margin settles the PnL of the positions at every valuation date. A gain is paid into the margin
+  account, where it stays above the initial margin (the excess). A loss is taken from the excess first, and the rest
+  is called and paid by the fund from its own cash (a transfer of kind 'call', which moves no account: the loss is
+  already in the position of the future). The account thus never falls below the initial margin, as at a clearing
+  broker, and the transfers do not change the value of the fund;
 * the initial margin required on the open positions (an amount per contract set by the clearing house) is a transfer
   to the margin account when the positions grow, back when they shrink;
 * the margins called at the close of a day are paid ``payment_lag`` business days later (the next morning by
@@ -65,6 +68,11 @@ def _margin_accounts(accounts):
             if account.kind == 'margin'}
 
 
+def _account_currency(account, margin_accounts):
+    """Currency of a margin account."""
+    return next(currency for (_, currency), name in margin_accounts.items() if name == account)
+
+
 def prepare_futures(futures, executions, prices, dates, accounts, give_up=None, payment_lag=1, holidays=None):
     """Executions, prices and margin transfers of futures.
 
@@ -109,7 +117,8 @@ def prepare_futures(futures, executions, prices, dates, accounts, give_up=None, 
     if closing:
         executions = pd.concat([executions, pd.DataFrame(closing)], ignore_index=True)
 
-    transfers = []
+    # variation margin and initial margin required, by margin account and date
+    variations, requirements = {}, {}
     for (asset, clearer), trades in executions.groupby(['asset', 'clearer']):
         future = futures[asset]
         account = margin_accounts.get((clearer, future.currency))
@@ -122,21 +131,46 @@ def prepare_futures(futures, executions, prices, dates, accounts, give_up=None, 
         traded = pd.DataFrame({'j': j, 'quantity': trades['quantity'].to_numpy(float),
                                'price': trades['price'].to_numpy(float) * future.multiplier}).groupby('j')
         traded = {k: group for k, group in traded}
-        position, required = 0.0, 0.0
+        variation = variations.setdefault(account, np.zeros(len(dates)))
+        required = requirements.setdefault(account, np.zeros(len(dates)))
+        position = 0.0
         for k in range(j.min(), len(dates)):
-            variation = position * (close[k] - close[k - 1]) if position else 0.0
+            if position:
+                variation[k] += position * (close[k] - close[k - 1])
             if k in traded:
                 group = traded[k]
-                variation += (group['quantity'] * (close[k] - group['price'])).sum()
+                variation[k] += (group['quantity'] * (close[k] - group['price'])).sum()
                 position += group['quantity'].sum()
-            margin = abs(position) * future.margin(dates[k])
-            for kind, amount in (('variation', variation), ('initial', margin - required)):
-                if amount and not np.isnan(amount):
-                    source, destination = (future.currency, account) if amount > 0 else (account, future.currency)
-                    transfers.append((dates[k], source, destination, abs(amount), kind))
-            required = margin
+            required[k] += abs(position) * future.margin(dates[k])
             if position == 0 and k >= j.max():
                 break
+
+    # the account holds the initial margin and the gains left in it (the excess): a loss is taken from the excess
+    # first, the rest is called and paid by the fund from its own cash ('call': it moves no account, the loss being
+    # already in the position of the future); the initial margin is paid by the fund and returned to it
+    transfers = []
+    for account, variation in variations.items():
+        currency, required = _account_currency(account, margin_accounts), requirements[account]
+        excess, held = 0.0, 0.0
+        for k in range(len(dates)):
+            amount = variation[k]
+            if np.isnan(amount):
+                amount = 0.0
+            if amount > 0:
+                transfers.append((dates[k], currency, account, amount, 'variation'))
+                excess += amount
+            elif amount < 0:
+                taken = min(-amount, excess)
+                if taken:
+                    transfers.append((dates[k], account, currency, taken, 'variation'))
+                    excess -= taken
+                if -amount > taken:
+                    transfers.append((dates[k], currency, account, -amount - taken, 'call'))
+            change = required[k] - held
+            if change:
+                source, destination = (currency, account) if change > 0 else (account, currency)
+                transfers.append((dates[k], source, destination, abs(change), 'initial'))
+            held = required[k]
 
     executions['price'] = executions['price'] * executions['asset'].map(lambda asset: futures[asset].multiplier)
     prices = prices.copy()

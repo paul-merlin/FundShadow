@@ -122,8 +122,8 @@ def transfer_executions(accounts, transfers, prices):
     rows = []
     for transfer in transfers.itertuples():
         timestamp = pd.Timestamp(transfer.timestamp)
-        if timestamp > index.index[-1]:
-            continue
+        if timestamp > index.index[-1] or getattr(transfer, 'margin', None) == 'call':
+            continue  # after the history, or a margin call paid from the fund's own cash, which moves no account
         legs = [(transfer.source, -1.0), (transfer.destination, 1.0)]
         currencies = {accounts[name].currency if name in accounts else name for name, _ in legs}
         if len(currencies) != 1:
@@ -178,7 +178,10 @@ def _pending(transfers, accounts, strategy):
     paid = dates.searchsorted(pd.to_datetime(transfers['timestamp']), side='left')
     due = pd.DataFrame(0.0, index=dates, columns=sorted({account.counterparty for account in accounts}))
     for transfer, start, end in zip(transfers.itertuples(), called, paid):
-        if getattr(transfer, 'margin', 'variation') == 'variation':
+        kind = getattr(transfer, 'margin', 'variation')
+        if kind == 'call':
+            account, sign = by_name.get(transfer.destination), -1.0  # a loss called, owed to the counterparty
+        elif kind == 'variation':
             # a gain is paid to the account by the counterparty, a loss taken from it
             account, sign = ((by_name[transfer.destination], 1.0) if transfer.destination in by_name
                              else (by_name.get(transfer.source), -1.0))

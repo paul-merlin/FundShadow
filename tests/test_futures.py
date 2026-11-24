@@ -58,9 +58,13 @@ def test_without_give_up_the_executing_broker_holds_the_margins():
     built, transfers = run(execution('2022-03-01', -4, 4000.0))
     exposure = exposures(built, [PRIME, EXECUTING], pending=transfers)
     day = pd.Timestamp('2022-03-08')  # short 4 contracts at 4,000, close 4,050: lost 50 points, 40 paid
-    assert exposure.at[day, ('balance', 'MARGIN_EB')] == pytest.approx(4 * 5000.0 - 4 * 10 * 40.0)
+    # the losses are called and paid by the fund from its own cash: the account keeps the initial margin
+    assert exposure.at[day, ('balance', 'MARGIN_EB')] == pytest.approx(4 * 5000.0)
     # the 10 points lost on the day are owed to the broker, netted against the margin it holds
-    assert exposure.at[day, ('at_risk', 'EXECUTING')] == pytest.approx(4 * 5000.0 - 4 * 10 * 50.0)
+    assert exposure.at[day, ('pending', 'EXECUTING')] == pytest.approx(-4 * 10 * 10.0)
+    assert exposure.at[day, ('at_risk', 'EXECUTING')] == pytest.approx(4 * 5000.0 - 4 * 10 * 10.0)
+    total = decompose(built.trades, built.closes, built.ratios).total['pnl_total']
+    assert total == pytest.approx(-4 * 10 * (4130.0 - 4000.0))
     assert exposure.at[day, ('at_risk', 'PRIME')] == pytest.approx(0.0)
     with pytest.raises(ValueError, match='No margin account of EXECUTING'):
         run(execution('2022-03-01', 1, 4000.0), accounts=[PRIME])
@@ -106,3 +110,22 @@ def test_future_in_a_foreign_currency():
     assert held['MARGIN_USD'] == pytest.approx(21 * 1000.0)
     total = decompose(built.trades, built.closes, built.ratios).total['pnl_total']
     assert total == pytest.approx(0.95 * 22 * 1000.0)
+
+
+def test_losses_are_taken_from_the_excess_then_called():
+    """One contract bought at 4,000, closes 4,010, 4,020, 4,000, 3,980, margins paid the same day: the gains stay in
+    the account above the initial margin, a loss is taken from them first, the rest is called and paid by the fund
+    from its own cash, so the account never falls below the initial margin."""
+    days = DATES[:5]
+    quotes = pd.DataFrame({'FESX': [4000.0, 4010.0, 4020.0, 4000.0, 3980.0]}, index=days)
+    executions, prices, transfers = prepare_futures([FUTURE], execution(days[0], 1, 4000.0), quotes, days,
+                                                    [EXECUTING], payment_lag=0)
+    called = transfers[transfers['margin'] == 'call']
+    assert called['amount'].tolist() == [200.0] and called['due'].tolist() == [days[4]]
+    prices = prices.join(account_prices([EXECUTING], days))
+    executions = pd.concat([executions, transfer_executions([EXECUTING], transfers, prices)], ignore_index=True)
+    built = build_strategy(executions, prices, pd.DataFrame({'EUR': 1.0}, index=days),
+                           {'FESX': 'EUR', 'MARGIN_EB': 'EUR'}, 'EUR', days)
+    held = holdings(built.trades, built.closes, built.ratios)
+    assert held['MARGIN_EB'].tolist() == pytest.approx([5000.0, 5100.0, 5200.0, 5000.0, 5000.0])
+    assert decompose(built.trades, built.closes, built.ratios).total['pnl_total'] == pytest.approx(-200.0)
