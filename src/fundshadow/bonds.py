@@ -65,9 +65,21 @@ def _frequency(ql, frequency):
     return {1: ql.Annual, 2: ql.Semiannual, 4: ql.Quarterly, 12: ql.Monthly}[frequency]
 
 
+ADJUSTMENTS = ('unadjusted', 'following', 'modified_following')
+
+
 def _schedule(ql, bond):
+    convention = {'unadjusted': ql.Unadjusted, 'following': ql.Following,
+                  'modified_following': ql.ModifiedFollowing}[bond.adjustment]
     return ql.Schedule(_date(ql, bond.issue_date), _date(ql, bond.maturity), ql.Period(_frequency(ql, bond.frequency)),
-                       _calendar(ql, bond.calendar), ql.Unadjusted, ql.Unadjusted, ql.DateGeneration.Backward, False)
+                       _calendar(ql, bond.calendar), convention, convention, ql.DateGeneration.Backward, False)
+
+
+def _check(bond):
+    if bond.day_count not in DAY_COUNTS:
+        raise ValueError('day_count must be one of {}'.format(DAY_COUNTS))
+    if bond.adjustment not in ADJUSTMENTS:
+        raise ValueError('adjustment must be one of {}'.format(ADJUSTMENTS))
 
 
 @dataclass
@@ -80,6 +92,8 @@ class FixedRateBond:
     :param day_count: one of ``DAY_COUNTS``
     :param calendar: QuantLib calendar of the payments ('TARGET', 'UnitedKingdom', 'UnitedStates')
     :param settlement_days: settlement lag of a trade, in business days of the calendar
+    :param adjustment: adjustment of the period ends to business days, 'unadjusted' for bonds (the coupon accrues
+        to the theoretical date, paid the following business day), 'modified_following' for the legs of a swap
     """
     asset: str
     issue_date: pd.Timestamp
@@ -90,10 +104,10 @@ class FixedRateBond:
     calendar: str = 'TARGET'
     settlement_days: int = 2
     redemption: float = 100.0
+    adjustment: str = 'unadjusted'
 
     def __post_init__(self):
-        if self.day_count not in DAY_COUNTS:
-            raise ValueError('day_count must be one of {}'.format(DAY_COUNTS))
+        _check(self)
         self.issue_date, self.maturity = pd.Timestamp(self.issue_date), pd.Timestamp(self.maturity)
 
     def quantlib(self):
@@ -146,7 +160,7 @@ class FloatingRateBond:
         (ESTR, SOFR, SONIA), each day taking the fixing ``lookback`` business days before (lag without observation
         shift)
     :param index_floor: floor on the index (0.0 for the usual zero floor), None for none
-    :param frequency: coupons per year; ``day_count``, ``calendar`` and ``settlement_days`` as for
+    :param frequency: coupons per year; ``day_count``, ``calendar``, ``settlement_days`` and ``adjustment`` as for
         :class:`FixedRateBond`
 
     Before 2022, the euro overnight index was Eonia: give its history in ``fixings`` (Eonia equals ESTR + 8.5 bp
@@ -166,10 +180,10 @@ class FloatingRateBond:
     lookback: int = 5
     index_floor: float = None
     redemption: float = 100.0
+    adjustment: str = 'unadjusted'
 
     def __post_init__(self):
-        if self.day_count not in DAY_COUNTS:
-            raise ValueError('day_count must be one of {}'.format(DAY_COUNTS))
+        _check(self)
         if self.rate not in ('term', 'compounded'):
             raise ValueError("rate must be 'term' or 'compounded'")
         self.issue_date, self.maturity = pd.Timestamp(self.issue_date), pd.Timestamp(self.maturity)

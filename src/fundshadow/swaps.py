@@ -8,7 +8,8 @@ As for bonds (:mod:`fundshadow.bonds`), the net coupons exchanged are cash distr
 the fictitious notional is redeemed at maturity.
 
 The legs are the static data of bonds: a :class:`fundshadow.bonds.FixedRateBond` and a
-:class:`fundshadow.bonds.FloatingRateBond`, whose fixings give the coupons already fixed. The value is the sum of the
+:class:`fundshadow.bonds.FloatingRateBond`, whose fixings give the coupons already fixed; their period ends are
+adjusted to business days as in the market with ``adjustment='modified_following'``. The value is the sum of the
 remaining net coupons, discounted on the ``discount`` curve (ESTR for collateralised swaps), the floating coupons
 not fixed yet being projected on the ``projection`` curve (Euribor 3 months), or on the discount curve without it.
 The curves are :class:`fundshadow.curves.ZeroCurve`, supplied or bootstrapped from the quotes of the market.
@@ -145,8 +146,8 @@ def prepare_swaps(swaps, executions, dates, discount, projection=None, values=No
 
     :param executions: executions of the swaps, with columns ``timestamp``, ``asset``, ``quantity`` (notional,
         positive to enter the swap as described, negative to unwind it) and optionally ``price``, the value of the
-        swap per 100 of notional paid by the fund (an upfront when entering, minus the value received when
-        unwinding), 0 by default (a swap dealt at the market rate)
+        swap per 100 of notional for the side described: paid by the fund when entering (an upfront), received
+        when unwinding; 0 by default (a swap dealt at the market rate)
     :return: ``(executions, prices, corporate)`` for :func:`fundshadow.portfolio.build_strategy`
     """
     prices = swap_prices(swaps, dates, discount, projection, values)

@@ -7,7 +7,7 @@ market (:func:`bootstrap`), which it reproduces exactly:
 * an overnight curve (ESTR, SOFR, SONIA) from the par rates of overnight indexed swaps of all maturities, the curve
   that discounts collateralised derivatives;
 * a Euribor curve (3 or 6 months) from the deposit of its tenor and the par rates of the swaps against it (fixed
-  leg annual, 30/360), discounted on the overnight curve when given (dual curve), on itself otherwise.
+  leg annual, 30/360, modified following), discounted on the overnight curve when given (dual curve), on itself otherwise.
 
 Both give the discount factors at a date (``discount``) and the curve of a date for QuantLib (``quantlib``); a
 bootstrapped curve can be sampled into a :class:`ZeroCurve` to be saved or inspected (``zero_curve``).
@@ -27,8 +27,9 @@ def _ql():
 
 
 class ZeroCurve:
-    """Zero-coupon curves by date: continuously compounded zero rates (ACT/365F) at tenors in years, linearly
-    interpolated and flat beyond the first and last tenors.
+    """Zero-coupon curves by date: continuously compounded zero rates (ACT/365F) at tenors in years, with flat
+    forward rates between the tenors (the logarithm of the discount factors is linear), the zero rate flat before the
+    first tenor and beyond the last one.
 
     :param rates: DataFrame indexed by date, one column per tenor in years (0.25, 1, 2, 5...)
     """
@@ -47,20 +48,26 @@ class ZeroCurve:
         """Discount factors at ``date`` to the dates ``targets``."""
         date = pd.Timestamp(date)
         years = np.maximum((pd.DatetimeIndex(targets) - date).days.to_numpy() / 365.0, 0.0)
-        return np.exp(-np.interp(years, self.tenors, self._row(date)) * years)
+        zeros = self._row(date)
+        logs = np.interp(years, np.concatenate([[0.0], self.tenors]), np.concatenate([[0.0], zeros * self.tenors]))
+        logs = np.where(years > self.tenors[-1], zeros[-1] * years, logs)
+        return np.exp(-logs)
 
     def quantlib(self, date):
-        """The curve at ``date`` as a QuantLib handle, with the same interpolation."""
+        """The curve at ``date`` as a QuantLib handle (log-linear discount factors, the nodes on whole days)."""
         ql = _ql()
-        today = ql.Date(date.day, date.month, date.year)
-        zeros = self._row(date)
-        points = {today: zeros[0]}
-        for tenor, zero in zip(self.tenors, zeros):
-            points.setdefault(today + int(round(tenor * 365)), zero)
-        points[today + 365 * 100] = zeros[-1]  # flat beyond the last tenor
-        curve = ql.ZeroCurve(list(points), list(points.values()), ql.Actual365Fixed())
-        curve.enableExtrapolation()
-        return ql.YieldTermStructureHandle(curve)
+        date = pd.Timestamp(date)
+        days = sorted({int(round(tenor * 365)) for tenor in self.tenors if tenor > 0} | {365 * 100})
+        factors = self.discount(date, [date + pd.Timedelta(days=day) for day in days])
+        return _discount_curve(ql, date, days, factors)
+
+
+def _discount_curve(ql, date, days, factors):
+    """A log-linear QuantLib discount curve seen from ``date``, from the discount factors at ``days`` after it."""
+    today = ql.Date(date.day, date.month, date.year)
+    curve = ql.DiscountCurve([today] + [today + day for day in days], [1.0] + list(factors), ql.Actual365Fixed())
+    curve.enableExtrapolation()
+    return ql.YieldTermStructureHandle(curve)
 
 
 class BootstrappedCurve:
@@ -88,15 +95,17 @@ class BootstrappedCurve:
         return np.array([factor(max(target, date)) / start for target in pd.DatetimeIndex(targets)])
 
     def quantlib(self, date):
-        """The curve at ``date`` as a QuantLib handle, seen from ``date``."""
+        """The curve at ``date`` as a QuantLib handle, seen from ``date``: the curve of the last date before it,
+        rebased on its nodes after ``date`` (exact, the curve being log-linear between its nodes)."""
         ql = _ql()
-        handle = ql.YieldTermStructureHandle(self._curve(date))
+        curve, date = self._curve(date), pd.Timestamp(date)
         today = ql.Date(date.day, date.month, date.year)
-        if handle.referenceDate() == today:
-            return handle
-        implied = ql.ImpliedTermStructure(handle, today)
-        implied.enableExtrapolation()
-        return ql.YieldTermStructureHandle(implied)
+        if curve.referenceDate() == today:
+            return ql.YieldTermStructureHandle(curve)
+        start = curve.discount(today)
+        nodes = [node for node in curve.dates() if node > today]
+        return _discount_curve(ql, date, [node - today for node in nodes], [curve.discount(node) / start
+                                                                            for node in nodes])
 
     def zero_curve(self, grid=GRID):
         """The curves sampled at ``grid`` (tenors in years) as continuously compounded zero rates."""
@@ -143,7 +152,7 @@ def bootstrap(quotes, index='ESTR', discount=None):
                         continue
                     helpers.append(ql.SwapRateHelper(
                         ql.QuoteHandle(ql.SimpleQuote(rate)), ql.Period(maturity), ql.TARGET(), ql.Annual,
-                        ql.Unadjusted, ql.Thirty360(ql.Thirty360.BondBasis), ibor, ql.QuoteHandle(),
+                        ql.ModifiedFollowing, ql.Thirty360(ql.Thirty360.BondBasis), ibor, ql.QuoteHandle(),
                         ql.Period(0, ql.Days), discounting))
             else:
                 raise ValueError("index must be 'ESTR', 'SOFR', 'SONIA', 'EURIBOR3M' or 'EURIBOR6M'")

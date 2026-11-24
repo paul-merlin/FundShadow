@@ -32,8 +32,9 @@ Level* (P. Merlin, 2026). Work in progress.
   rates.
 * `swaps`: interest rate swaps (term or overnight floating leg) valued on these curves, single or dual curve, or at
   supplied values; net coupons as distributions, unwinds at their value.
-* `credit`: credit default swaps valued from the spread of the reference entity (QuantLib) or at supplied values;
-  premiums received or paid, credit events settled at the recovery of the auction.
+* `credit`: credit default swaps, single-name or on an index (iTraxx, CDX), valued from the spread (QuantLib), from
+  the price (CDX High Yield) or at supplied values; premiums received or paid, credit events settled at the recovery
+  of the auction with the accrued premium, an index going on with the names left.
 * `attribution`: exact decomposition of the PnL of any sub-strategy into execution and holding PnL, and of the holding
   PnL into static and timing PnL, additive over any partition of the trades and over sub-periods; significance of the
   timing PnL.

@@ -14,8 +14,8 @@ OIS = pd.DataFrame({'1W': 0.010, '1M': 0.011, '3M': 0.012, '6M': 0.013, '1Y': 0.
                     '10Y': 0.025}, index=DAYS)
 EURIBOR = pd.DataFrame({'3M': 0.013, '1Y': 0.016, '2Y': 0.019, '5Y': 0.023, '10Y': 0.026}, index=DAYS)
 DAY, SPOT = pd.Timestamp('2022-01-03'), pd.Timestamp('2022-01-05')
-# the period ends of the legs are not adjusted (they are in QuantLib): a few thousandths per 100 beyond 2 years
-TOLERANCE = 1e-3
+TOLERANCE = 1e-8
+ADJUSTED = 'modified_following'
 
 
 @pytest.fixture(scope='module')
@@ -27,12 +27,14 @@ def curves():
 def at_par(years, rate, floating):
     end = SPOT + pd.DateOffset(years=years)
     if floating == 'ESTR':
-        fixed = FixedRateBond('F', SPOT, end, rate, frequency=1, day_count='ACT/360')
-        leg = FloatingRateBond('L', SPOT, end, 0.0, pd.Series(0.01, index=[DAY]), rate='compounded', frequency=1)
+        fixed = FixedRateBond('F', SPOT, end, rate, frequency=1, day_count='ACT/360', adjustment=ADJUSTED)
+        leg = FloatingRateBond('L', SPOT, end, 0.0, pd.Series(0.01, index=[DAY]), rate='compounded', frequency=1,
+                               adjustment=ADJUSTED)
     else:
-        fixed = FixedRateBond('F', SPOT, end, rate, frequency=1, day_count='30/360')
+        fixed = FixedRateBond('F', SPOT, end, rate, frequency=1, day_count='30/360', adjustment=ADJUSTED)
         # the Euribor of the day fixes the first period: the 3-month deposit quoted
-        leg = FloatingRateBond('L', SPOT, end, 0.0, pd.Series(0.013, index=[DAY]), frequency=4)
+        leg = FloatingRateBond('L', SPOT, end, 0.0, pd.Series(0.013, index=[DAY]), frequency=4,
+                               adjustment=ADJUSTED)
     return InterestRateSwap('S', fixed, leg)
 
 
@@ -49,7 +51,7 @@ def test_euribor_swaps_are_repriced_on_two_curves(curves, years):
     rate = EURIBOR.at[DAY, '{}Y'.format(years)]
     assert at_par(years, rate, 'EURIBOR').value(DAY, ois, euribor) == pytest.approx(0.0, abs=TOLERANCE)
     # projected on the overnight curve instead, the floating coupons are lower: the receiver of fixed gains
-    assert at_par(years, rate, 'EURIBOR').value(DAY, ois) > TOLERANCE
+    assert at_par(years, rate, 'EURIBOR').value(DAY, ois) > 1e-3
 
 
 def test_curves_do_not_move_with_quantlib_settings(curves):
@@ -79,5 +81,6 @@ def test_a_cds_on_a_bootstrapped_curve(curves):
     ois, _ = curves
     contract = CreditDefaultSwap('CDS', '2026-12-20', start='2021-12-20')
     later = pd.Timestamp('2022-01-10')
-    assert contract.value(later, ois, 0.01) == pytest.approx(0.0, abs=1e-6)
+    # at the spread of its coupon, a CDS is worth its accrued premium
+    assert contract.value(later, ois, 0.01) == pytest.approx(contract.accrued(later), abs=1e-4)
     assert contract.value(later, ois, 0.02) < -4.0
