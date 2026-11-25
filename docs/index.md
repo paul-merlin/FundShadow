@@ -11,6 +11,8 @@ Investor Level* (P. Merlin, 2026), [SSRN 7743858](https://papers.ssrn.com/sol3/p
 * [From the paper to the code](paper_map.md) gives, for each equation and proposition of the paper, the function
   that computes it.
 * [Examples](examples.md) runs three invented funds end to end.
+* [For AI agents and integrators](agents.md) gives the pipeline from the data of a real fund, the inputs, the
+  pitfalls, and how to read the reconciliation with the official NAV.
 * The [reference](api/index.rst) documents every module.
 
 ```
@@ -24,5 +26,6 @@ pip install -e ".[pricing]"      # QuantLib, for bonds, options, curves, swaps a
 conventions
 paper_map
 examples
+agents
 api/index
 ```

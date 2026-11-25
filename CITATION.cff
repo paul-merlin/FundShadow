@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: "If you use FundShadow, please cite the paper it implements."
+title: FundShadow
+abstract: >-
+  Transaction-based performance attribution of open-ended funds, from the fund to the investor, with the cost of
+  investor flows; custody view, liquidity, leverage and stress scenarios.
+type: software
+authors:
+  - family-names: Merlin
+    given-names: Paul
+license: Apache-2.0
+repository-code: "https://github.com/paul-merlin/FundShadow"
+url: "https://fundshadow.readthedocs.io"
+version: 0.1.0.dev0
+keywords:
+  - performance attribution
+  - investor flows
+  - dilution
+  - open-ended funds
+  - shadow NAV
+  - liquidity stress test
+  - leverage
+preferred-citation:
+  type: article
+  title: "Who Pays for Investor Flows? Transaction-Based Attribution of Fund Performance at the Investor Level"
+  authors:
+    - family-names: Merlin
+      given-names: Paul
+  year: 2026
+  journal: SSRN Working Paper
+  url: "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7743858"

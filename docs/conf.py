@@ -13,7 +13,9 @@ release = fundshadow.__version__
 
 extensions = ['sphinx.ext.autodoc', 'sphinx.ext.viewcode', 'myst_parser']
 source_suffix = {'.rst': 'restructuredtext', '.md': 'markdown'}
-exclude_patterns = ['_build']
+exclude_patterns = ['_build', 'extra']
+# served at the root of the site: llms.txt, the summary for language models
+html_extra_path = ['extra']
 myst_heading_anchors = 3
 
 autodoc_member_order = 'bysource'

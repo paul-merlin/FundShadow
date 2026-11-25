@@ -9,6 +9,14 @@ Attribution
 
    attribution
 
+Checks and reconciliation
+-------------------------
+
+.. toctree::
+   :maxdepth: 1
+
+   checks
+
 Strategy
 --------
 

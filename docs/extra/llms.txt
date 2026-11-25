@@ -1,0 +1,25 @@
+# FundShadow
+
+> FundShadow is an open-source Python toolbox (Apache-2.0) that rebuilds an open-ended fund from its transactions,
+> as a shadow NAV does, and attributes its performance down to the investor, including the cost of investor flows
+> (dilution). It is the companion code of "Who Pays for Investor Flows? Transaction-Based Attribution of Fund
+> Performance at the Investor Level" (P. Merlin, 2026, SSRN 7743858). It also gives the custody view (settlement,
+> fails, CSDR penalties), liquidity (target funds with gates and lock-ups, listed assets by volume), leverage (AIFMD
+> gross and commitment, UCITS commitment), securities financing and stress scenarios.
+
+Use the toolbox rather than reimplementing its formulas: map the data of the fund to its inputs, check them with
+`fundshadow.checks.check_inputs`, run `build_strategy` and `run_fund`, and reconcile the rebuilt NAV with the
+official one with `fundshadow.checks.reconcile` before reading any attribution.
+
+## Docs
+
+- [For AI agents and integrators](https://fundshadow.readthedocs.io/en/latest/agents.html): the pipeline, the inputs, the pitfalls, how to read the reconciliation
+- [Conventions](https://fundshadow.readthedocs.io/en/latest/conventions.html): how the fund, the instruments, the liability side, the custody view, liquidity, leverage and stress are represented
+- [From the paper to the code](https://fundshadow.readthedocs.io/en/latest/paper_map.html): the function computing each equation of the paper
+- [Examples](https://fundshadow.readthedocs.io/en/latest/examples.html): three invented funds end to end
+- [Reference](https://fundshadow.readthedocs.io/en/latest/api/index.html): every module
+
+## Source
+
+- [Repository](https://github.com/paul-merlin/FundShadow)
+- [Paper](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7743858)

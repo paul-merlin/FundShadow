@@ -82,10 +82,19 @@ progress.
   collateral; tests of the hedges claimed (same asset class, reduction of risk, in stress) and of the exemptions.
 * `orders`: the orders placed and not executed yet (stop, limit, stop-limit, market), where they rest (order book
   of the exchange, broker, not sent), and a price shock with the orders it triggers, gradual or in a gap.
+* `checks`: the checks of the inputs, each problem with its fix (missing prices, time zones, the midnight
+  pitfall, split ratios that the prices do not show...), and the reconciliation of the rebuilt NAV with the official
+  one, with the dates where a gap enters. For whoever maps the data of a real fund, a developer or an AI assistant,
+  `docs/agents.md` gives the pipeline, the inputs and the pitfalls.
 * `share`: the share-portfolio, which carries any attribution of the fund over to the return of one share, without
   linking: the PnL of the transposed strategy minus the fees charged to the share is exactly the change of its NAV.
 * `flows`: the trades driven by investor flows (perfect basket), split from the conviction trades into two
   strategies; the loss of the flow-driven strategy is the dilution borne by the investors in place.
+
+## Cite
+
+If you use FundShadow, please cite the paper it implements (`CITATION.cff`): P. Merlin (2026), *Who Pays for
+Investor Flows? Transaction-Based Attribution of Fund Performance at the Investor Level*, SSRN 7743858.
 
 ## Install and run
 
