@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from fundshadow import ShareClass, run_fund
-from fundshadow.custody import SETTLEMENT_CYCLES, custody_view, settlement_dates
+from fundshadow.custody import SETTLEMENT_CYCLES, csdr_penalties, custody_view, market_claims, settlement_dates
 from fundshadow.portfolio import build_strategy
 
 DATES = pd.bdate_range('2026-03-02', periods=10)  # Monday 2 to Friday 13 March 2026
@@ -188,3 +188,36 @@ def test_flow_cycles():
     assert redeemed < 0
     gap = split.cash['EUR'] - same.cash['EUR']
     assert gap.to_numpy() == pytest.approx([0, 0, 0, 0, 0, -redeemed, -redeemed, -redeemed, 0, 0])
+
+
+def test_csdr_penalties():
+    """The sale of 50 A at 12 on Thursday 5, expected on Monday 9, fails four business days to Friday 13. Failed by
+    the buyer, a lack of cash: 600 x 2.65% / 365 a day to the fund. Failed by the fund, a lack of securities: 1 bp of
+    50 A at the price of each day, 11.2 to 11.8, paid by the fund. The dollar purchase settles outside the EEA."""
+    strategy, custody = view()
+    trades = executions()
+    penalties = csdr_penalties(custody, trades, strategy, cash_rates={'EUR': 0.0265})
+    assert set(penalties['execution']) == {1}
+    assert penalties['lack'].unique().tolist() == ['cash']
+    assert penalties['days'].sum() == 4
+    assert penalties['amount'].sum() == pytest.approx(4 * 600.0 * 0.0265 / 365.0)
+    fund_fails = csdr_penalties(custody, trades.assign(failed_by=[None, 'fund', None]), strategy)
+    assert fund_fails['lack'].unique().tolist() == ['securities']
+    assert fund_fails['amount'].sum() == pytest.approx(-1e-4 * 50 * (11.2 + 11.4 + 11.6 + 11.8))
+    assert csdr_penalties(custody, trades, strategy, categories={'A': 'illiquid_share'},
+                          cash_rates={'EUR': -0.01})['amount'].sum() == 0.0  # the cash rate floored at 0
+
+
+def test_market_claims():
+    """A dividend of 1 on A, ex on Friday 6, record on Monday 9: the purchase of Monday 2, settled on Wednesday 4,
+    brings no claim; the sale of Thursday 5, never delivered, leaves the fund the dividend of 50 shares it owes the
+    buyer."""
+    strategy, _ = view()
+    claims = market_claims(executions(), dividend(D[7]), strategy)
+    assert claims['execution'].tolist() == [1]
+    assert claims.at[0, 'record_date'] == D[5] and claims.at[0, 'counterparty'] == 'B2'
+    assert claims.at[0, 'amount'] == pytest.approx(-50.0)
+    assert claims.at[0, 'payment_date'] == D[7]
+    # had the purchase settled after the record date, the seller would owe the fund its dividend
+    late = executions().assign(settled=[D[6], pd.NaT, pd.NaT])
+    assert market_claims(late, dividend(), strategy).set_index('execution').at[0, 'amount'] == pytest.approx(100.0)

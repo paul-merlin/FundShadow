@@ -31,6 +31,10 @@ counted in the NAV, not in the settled cash.
 Executions use the columns of :func:`fundshadow.portfolio.build_strategy`, plus optionally ``market`` (key of the
 settlement cycle), ``settlement_date`` (expected), ``settled``, ``delivered``, ``dvp`` (True by default) and
 ``counterparty`` (the broker).
+
+:func:`csdr_penalties` gives the cash penalties of the failed settlements under the settlement discipline of CSDR,
+paid by the party that fails (``failed_by``) to the other; :func:`market_claims` the cash of the distributions that a
+trade not settled by the record date leaves with the wrong party, moved back by the depository.
 """
 from dataclasses import dataclass
 
@@ -272,3 +276,113 @@ def _receivables(payments, dates):
         rows.extend((date, row.asset, row.date, row.cash, row.currency, row.payment_date)
                     for row in due.itertuples())
     return pd.DataFrame(rows, columns=columns).astype({'cash': float})
+
+
+#: Daily penalty rates of the settlement fails under CSDR (Delegated Regulation (EU) 2017/389, Annex), as a fraction
+#: of the value of the securities failed, by category; unchanged since February 2022 as of November 2026 (ESMA
+#: proposed new rates in October 2025). A fail for lack of cash pays the overnight lending rate of the central bank of
+#: the currency, over 365 days, floored at 0 (``cash_rates``).
+CSDR_RATES = {
+    'liquid_share': 1.0e-4, 'illiquid_share': 0.5e-4, 'sme_share': 0.25e-4, 'sovereign_debt': 0.10e-4,
+    'debt': 0.20e-4, 'sme_debt': 0.15e-4, 'other': 0.5e-4,
+}
+#: Markets whose central securities depositories apply the penalties of CSDR: the EU and the EEA
+EEA = ('EU', 'NO', 'IS', 'LI')
+
+
+def _fails(custody):
+    """Failed legs, with the business days of fail added since the previous row of the same execution."""
+    fails = custody.pending[custody.pending['late'] > 0].sort_values(['execution', 'date'])
+    added = fails['late'] - fails.groupby('execution')['late'].shift().fillna(0)
+    return fails.assign(days=added)
+
+
+def csdr_penalties(custody, executions, strategy, categories=None, cash_rates=None, rates=None, markets=EEA):
+    """Cash penalties of the failed settlements under CSDR, by failed leg and valuation date.
+
+    The party that fails pays the penalty to the other, every business day of the fail: on the value of the
+    securities at the price of the day for a lack of securities, on the cash for a lack of cash. Who fails comes from
+    the custody statements, the column ``failed_by`` of the executions (``'fund'`` or ``'counterparty'``, the
+    counterparty by default). A purchase failed by the counterparty, or a sale failed by the fund, lacks securities;
+    a purchase failed by the fund, or a sale failed by the counterparty, lacks cash.
+
+    :param custody: result of :func:`custody_view` with the custody statements (``as_of``)
+    :param executions: the executions given to :func:`custody_view`, with ``market`` (only the markets of
+        ``markets`` apply the penalties) and optionally ``failed_by``
+    :param categories: category of each asset (keys of ``rates``), ``'liquid_share'`` by default
+    :param cash_rates: overnight lending rate of the central bank by currency, annual, decimal
+    :param rates: penalty rates by category, :data:`CSDR_RATES` by default
+    :return: DataFrame with ``date``, ``execution``, ``asset``, ``counterparty``, ``lack`` (``'securities'`` or
+        ``'cash'``), ``days``, ``penalty`` and ``currency`` (the fund currency for a lack of securities, the
+        settlement currency for a lack of cash), and ``amount`` (received by the fund, negative when it pays)
+    """
+    rates = CSDR_RATES if rates is None else rates
+    fails = _fails(custody)
+    columns = ['date', 'execution', 'asset', 'counterparty', 'lack', 'days', 'penalty', 'currency', 'amount']
+    rows = []
+    closes = strategy.closes.ffill()
+    for row in fails.itertuples():
+        execution = executions.loc[row.execution]
+        if 'market' in executions and execution['market'] not in markets:
+            continue
+        failed_by = execution['failed_by'] if 'failed_by' in executions else 'counterparty'
+        failed_by = 'counterparty' if pd.isna(failed_by) else failed_by
+        buy = execution['quantity'] > 0
+        lack = 'securities' if buy == (failed_by == 'counterparty') else 'cash'
+        if lack == 'securities':
+            category = (categories or {}).get(row.asset, 'liquid_share')
+            value = abs(execution['quantity']) * closes.at[row.date, row.asset]
+            penalty, currency = rates[category] * value * row.days, None
+        else:
+            rate = max(float((cash_rates or {}).get(row.currency, 0.0)), 0.0)
+            # the cash leg still due, in the settlement currency
+            penalty, currency = rate / 365.0 * abs(row.cash) * row.days, row.currency
+        sign = -1.0 if failed_by == 'fund' else 1.0
+        rows.append((row.date, row.execution, row.asset, row.counterparty, lack, row.days, penalty, currency,
+                     sign * penalty))
+    return pd.DataFrame(rows, columns=columns)
+
+
+def market_claims(executions, corporate, strategy, record_lag=1):
+    """Market claims: the cash of a distribution paid to the wrong party because a trade did not settle by the record
+    date, and moved back by the depository after the payment date.
+
+    The trade date gives the entitlement: a purchase before the ex-date entitles the fund, even if the shares reach
+    it after the record date; the issuer then pays the seller, who owes the fund the claim. A sale before the
+    ex-date that the fund has not delivered by the record date gives it a cash it owes the buyer.
+
+    :param executions: the executions, with their settlement date: ``settled`` (actual), else ``settlement_date``
+        (expected); without either, the trade is taken as not settled
+    :param corporate: the corporate actions given to :func:`fundshadow.portfolio.build_strategy`, optionally with
+        ``record_date`` and ``payment_date``
+    :param record_lag: business days from the ex-date to the record date when it is not given: 1 for a T+2 market,
+        0 for a T+1 market
+    :return: DataFrame with ``execution``, ``asset``, ``counterparty``, ``ex_date``, ``record_date``, ``quantity``,
+        ``amount`` (fund currency, positive when the fund receives the claim) and ``payment_date``
+    """
+    columns = ['execution', 'asset', 'counterparty', 'ex_date', 'record_date', 'quantity', 'amount', 'payment_date']
+    nat = pd.Series(pd.NaT, index=executions.index, dtype='datetime64[ns]')
+    when = pd.to_datetime(executions['settled']) if 'settled' in executions else nat
+    if 'settlement_date' in executions:
+        when = when.fillna(pd.to_datetime(executions['settlement_date']))
+    traded = pd.to_datetime(executions['timestamp']).dt.normalize()
+    closes = strategy.closes.ffill()
+    rows = []
+    for event in corporate.to_dict('records'):
+        cash = event.get('cash', 1.0)
+        if pd.isna(cash) or cash == 1.0:
+            continue
+        ex = pd.Timestamp(event['date']).normalize()
+        record = event.get('record_date')
+        if record is None or pd.isna(record):
+            record = pd.Timestamp(np.busday_offset(np.datetime64(ex.date(), 'D'), record_lag, roll='forward'))
+        payment = event.get('payment_date')
+        per_share = (cash - 1.0) * closes[event['asset']].asof(ex)
+        concerned = (executions['asset'] == event['asset']) & (traded < ex) & (when.isna() | (when > record))
+        for label in executions.index[concerned]:
+            quantity = float(executions.at[label, 'quantity'])
+            counterparty = executions.at[label, 'counterparty'] if 'counterparty' in executions else ''
+            rows.append((label, event['asset'], counterparty, ex, pd.Timestamp(record), quantity,
+                         quantity * per_share, pd.Timestamp(payment) if payment is not None and pd.notna(payment)
+                         else pd.NaT))
+    return pd.DataFrame(rows, columns=columns)

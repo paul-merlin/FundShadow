@@ -213,6 +213,13 @@ statements. `custody_view` gives at each valuation date:
 
 Without custody statements, the view is a projection: every leg settles at its expected date.
 
+`csdr_penalties` gives the cash penalties of the failed settlements under CSDR, in the markets of the EU and the
+EEA: every business day of a fail, the party that fails pays the other a rate of the value of the securities (1 bp
+for a liquid share, 0.1 bp for sovereign debt...: `CSDR_RATES`, Delegated Regulation 2017/389) or, for a lack of
+cash, the overnight lending rate of the central bank on the cash. `market_claims` lists the distributions paid to
+the wrong party because a trade did not settle by the record date: the seller of a purchase failed over the record
+date owes the fund its dividend, and the fund owes the buyer the dividend of a sale it did not deliver.
+
 An asset can have its own cycle, before the cycle of its market, and a purchase and a sale can settle differently,
 for instance `{**SETTLEMENT_CYCLES, 'FUND_X': {'buy': 2, 'sell': 4}}`. The subscriptions and redemptions of the
 fund itself can also have two cycles (`flow_cycle={'subscription': 2, 'redemption': 3}`).
@@ -357,9 +364,9 @@ the target funds or change their terms (a gate, a suspension). `run_stress` appl
 * Without a payment date, the cash of a dividend or a coupon is received at the ex-date: the PnL is the same, but
   the cash is available one or two weeks too early, and a dividend converted into the fund currency is converted at
   the rate of the ex-date. Give `payment_date` for the cash to be a receivable until it is paid.
-* The record date is not needed: the trades before the ex-date carry the entitlement, even if they settle after
-  the record date (the custodians then transfer the cash by a market claim, after the payment date). A claim is not
-  modelled: the cash of a purchase that fails over the record date is shown paid at the payment date.
+* The record date is not needed for the NAV: the trades before the ex-date carry the entitlement, even if they
+  settle after the record date. The custody view shows the cash at the payment date; the claims that move it from
+  the wrong party (`custody.market_claims`) are listed apart, not dated at their own payment.
 * In the United States, the ex-date of a distribution of 25% or more of the value of the security (a split, for
   instance) is the business day after the payment date (FINRA Rule 11140): the custodian shows the new shares a
   day or two before the price falls. The positions of the toolbox then differ from the custody statements over those
@@ -405,11 +412,14 @@ the target funds or change their terms (a gate, a suspension). `run_stress` appl
   delivered by a corporate action (scrip, spin-off) are settled at the ex-date, only the cash waits for the payment
   date; a payment is never late (no actual payment date); the receivables pending at the date of an inventory are
   not part of it.
+* CSDR: the penalties are given by day of fail, not at their monthly payment by the depository, and the fails not
+  attributable to the participants (excluded since 17 January 2026) are to be left out by the user; the value of
+  the securities is the close of the day in the fund currency, not the reference price published by the depository.
+  The market claims are listed, not added to the cash of the custody view.
 * Orders: one price shock per asset, without market impact or partial executions; a stop executes on the path from
   the price before the shock to the shocked price, either gradual or a gap.
 
 ## 13. Possible improvements
 
-* **Custody view**: the penalties of the failed settlements under the settlement discipline of CSDR (daily rates
-  by type of asset); market claims.
+* **CSDR**: the penalty rates proposed by ESMA in October 2025, when they are adopted (`rates`).
 * **Target funds**: holdbacks.

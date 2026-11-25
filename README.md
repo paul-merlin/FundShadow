@@ -68,7 +68,7 @@ progress.
   by market (T+1 in the US, T+2 in Europe until October 2027), trades pending settlement, failed settlements,
   settlement exposure by counterparty (replacement cost under delivery versus payment, the whole amount
   otherwise), settled positions and cash by currency, receivables of the corporate actions until their payment
-  date, cash ladder.
+  date, cash ladder, CSDR penalties of the failed settlements, market claims.
 * `target_funds`: the dealing terms of the target funds (NAV dates, cut-off, notice period, settlement cycles for
   subscriptions and redemptions, gates at the level of the fund or of the investor, lock-ups lot by lot,
   redemption fees, suspensions, side pockets), when an order is dealt and paid, and the cash a portfolio of target
