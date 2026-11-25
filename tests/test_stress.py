@@ -6,7 +6,8 @@ import pandas as pd
 import pytest
 
 from fundshadow.leverage import BASE_CASH
-from fundshadow.stress import FundState, FundTools, Scenario, historical_shocks, run_stress
+from fundshadow.financing import FinancingContract
+from fundshadow.stress import CollateralAgreement, FundState, FundTools, Scenario, historical_shocks, run_stress
 from fundshadow.target_funds import FundTerms
 
 T = pd.Timestamp
@@ -125,3 +126,46 @@ def test_gate():
     assert result.coverage.at[T('2026-03-12'), 'redemptions'] == pytest.approx(6016.0)
     # the tightest date is the last one: 14,240 available for 7,520 paid
     assert summary['coverage'] == pytest.approx(14240.0 / 7520.0)
+
+
+def test_initial_margin():
+    """The clearing house doubles the initial margin of 150 per contract: 150 more called, from the gain of 400."""
+    margined = state()
+    margined.initial_margins = pd.Series({'FUT': 150.0})
+    doubled = Scenario('margins', classes={'equity': -0.2}, initial_margin=2.0)
+    assert run_stress(margined, doubled).summary['margin'] == pytest.approx(400.0 - 150.0)
+    # equities up 20%: the future sold loses 400, plus 150 of initial margin; 100 of excess in the account pays first
+    margined.margin_excess = 100.0
+    up = run_stress(margined, Scenario('up', classes={'equity': 0.2}, initial_margin=2.0))
+    assert up.cash.at[T('2026-03-09'), 'margin'] == pytest.approx(-400.0 - 150.0 + 100.0)
+
+
+def test_otc_collateral():
+    """A swap with BANK of 1,000 of notional, worth -3 before; it loses 2% of its notional. Above a threshold of 5,
+    the fund posts 15 more two days later; with a minimum transfer of 20, nothing moves."""
+    otc = state()
+    otc.positions = pd.concat([otc.positions, pd.Series({'SW': 1000.0})])
+    otc.prices = pd.concat([otc.prices, pd.Series({'SW': 1.0})])
+    otc.kinds = {'FUT': 'future', 'SW': 'swap'}
+    otc.counterparties = {'SW': 'BANK'}
+    otc.otc_values = pd.Series({'SW': -3.0})
+    otc.agreements = {'BANK': CollateralAgreement(threshold=5.0, lag=2)}
+    result = run_stress(otc, Scenario('rates', shocks={'SW': -0.02}))
+    # before: -3, within the threshold; after: -23, 18 beyond it
+    assert result.cash.at[T('2026-03-10'), 'collateral'] == pytest.approx(-18.0)
+    otc.agreements = {'BANK': CollateralAgreement(threshold=5.0, minimum_transfer=20.0)}
+    assert run_stress(otc, Scenario('rates', shocks={'SW': -0.02})).summary['collateral'] == 0.0
+    otc.agreements = None  # no collateral agreement: nothing moves until the maturity
+    assert 'collateral' not in run_stress(otc, Scenario('rates', shocks={'SW': -0.02})).cash
+
+
+def test_repo_haircut():
+    """200 A (2,000) given in repo against 1,800: A falls 20% and the haircut rises by 5 points. The lender keeps
+    85% of 1,600, 1,360: the fund pays 440 the next business day."""
+    repo = state()
+    repo.contracts = [FinancingContract('R', 'repo', 'BANK', 'EUR', 1800.0, '2026-03-02', end='2026-06-30',
+                                        security='A', quantity=200.0)]
+    result = run_stress(repo, Scenario('haircut', classes={'equity': -0.2}, haircut=0.05))
+    assert result.cash.at[T('2026-03-09'), 'haircuts'] == pytest.approx(-440.0)
+    assert result.cash.at[T('2026-06-30'), 'financing'] == pytest.approx(-1800.0)
+    assert 'haircuts' not in run_stress(repo, Scenario('calm')).cash

@@ -24,10 +24,10 @@ progress.
   exercised by the issuer; accrued interest at the settlement date (market convention) or at the valuation date
   (fund accounting). Needs QuantLib (`pip install fundshadow[pricing]`).
 * `stress`: stress scenarios (prices by asset or asset class, exchange rates, volumes, redemptions, a run on the
-  target funds or their gates), with the orders the shock triggers, the tools of the fund (swing pricing,
-  redemptions in kind, gate), the cash available date by date to pay the redemptions (cash, margins, listed
-  assets, target funds, financing), their coverage and the leverage after the shock; historical shocks from a past
-  period.
+  target funds or their gates), with the orders the shock triggers, the margin, collateral and haircut calls it
+  brings, the tools of the fund (swing pricing, redemptions in kind, gate), the cash available date by date to pay
+  the redemptions (cash, margins, listed assets, target funds, financing), their coverage and the leverage after the
+  shock; historical shocks from a past period.
 * `financing`: repos, reverse repos and securities lending, their cash legs at the repo or rebate rate, the
   collateral received and reused, the exposure to each counterparty and the cash due at the end of the contracts.
 * `cash`: cash accounts other than the fund's own cash (custodian, broker, margin and collateral accounts, in any

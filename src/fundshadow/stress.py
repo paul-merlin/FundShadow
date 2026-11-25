@@ -7,11 +7,16 @@ the volumes, and asks the fund for redemptions. :func:`run_stress` applies it to
 * the **PnL** of the positions, with the open orders the shock triggers (:func:`fundshadow.orders.stress_with_orders`;
   only the orders resting in the order book of the exchange are executed, the others are reported);
 * the **NAV** after the shock, and the **redemptions**: a fraction of it, paid ``flow_cycle`` business days later;
-* the **cash** to pay them, date by date: the cash of the fund and of the stop-losses executed, the variation margin
-  of the derivatives (their PnL, paid or received the next business day), the currency balances (the next business
-  day), the sale of the listed assets at a share of their stressed volume (:mod:`fundshadow.liquidity`), the
+* the **cash** to pay them, date by date: the cash of the fund and of the stop-losses executed, the currency
+  balances (the next business day), the sale of the listed assets at a share of their stressed volume (:mod:`fundshadow.liquidity`), the
   redemption of the target funds at their terms, with a run of their other investors or their terms changed (a gate,
   a suspension: :mod:`fundshadow.target_funds`), and the end of the financing contracts (:mod:`fundshadow.financing`);
+* the **calls** the shock brings, the next business day unless said otherwise: the variation margin of the
+  futures (their PnL) and the rise of their initial margins, the excess of the margin accounts paying first; the
+  collateral of the OTC derivatives (swaps, CDS, forwards) under the collateral agreement of each counterparty
+  (:class:`CollateralAgreement`: threshold, minimum transfer, lag), on the change of their value; the margin calls
+  of the repos and of the cash collateral of securities lending, when the securities given or lent fall or the
+  haircut rises. The options bought pay nothing until they are sold;
 * the **tools of the fund** (:class:`FundTools`): swing pricing (the redeeming investors paid at a NAV lowered by
   the swing factor when the redemptions exceed the threshold, the difference staying in the fund), redemptions in
   kind (a share of the redemptions paid with a slice of the securities and target funds, pro rata), and a gate (at
@@ -28,7 +33,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 import pandas as pd
 
-from fundshadow.financing import financing_ladder
+from fundshadow.financing import _cash, financing_ladder
 from fundshadow.leverage import BASE_CASH, DERIVATIVES, leverage
 from fundshadow.liquidity import liquidation_schedule
 from fundshadow.orders import stress_with_orders
@@ -51,6 +56,9 @@ class Scenario:
     :param terms: changes of the terms of the target funds, by asset: ``{'F': {'gate': 0.1}}``
     :param method: ``'fastest'`` or ``'pro_rata'`` (:func:`fundshadow.liquidity.liquidation_schedule`)
     :param tools: changes of the tools of the fund in the scenario: ``{'gate': 0.1}``
+    :param initial_margin: factor on the initial margins of the futures (1.5 for a rise of 50%)
+    :param haircut: rise of the haircut of the repos and securities lending, a fraction of the value of the
+        securities
     """
     name: str
     shocks: dict = field(default_factory=dict)
@@ -65,6 +73,17 @@ class Scenario:
     terms: dict = field(default_factory=dict)
     method: str = 'fastest'
     tools: dict = field(default_factory=dict)
+    initial_margin: float = 1.0
+    haircut: float = 0.0
+
+
+@dataclass
+class CollateralAgreement:
+    """Collateral agreement (CSA) with a counterparty on OTC derivatives: the collateral moves when the value of the
+    derivatives beyond the ``threshold`` changes by ``minimum_transfer`` at least, ``lag`` business days later."""
+    threshold: float = 0.0
+    minimum_transfer: float = 0.0
+    lag: int = 1
 
 
 @dataclass
@@ -103,6 +122,11 @@ class FundState:
     :param exposures: table of :func:`fundshadow.leverage.exposures` at the date, for the leverage after the shock
     :param flow_cycle: business days between a redemption and its payment
     :param tools: :class:`FundTools` of the fund
+    :param initial_margins: initial margin per contract of each future, in the fund currency; ``margin_excess`` the
+        cash in the margin accounts above the initial margins
+    :param counterparties: counterparty of each OTC derivative; ``agreements`` the :class:`CollateralAgreement` by
+        counterparty (none: no collateral moves); ``otc_values`` the value of each OTC derivative before the shock
+        (0 by default)
     """
     date: object
     nav: float
@@ -126,6 +150,11 @@ class FundState:
     flow_cycle: int = 3
     holidays: tuple = ()
     tools: FundTools = None
+    initial_margins: pd.Series = None
+    margin_excess: float = 0.0
+    counterparties: dict = None
+    agreements: dict = None
+    otc_values: pd.Series = None
 
 
 @dataclass
@@ -167,6 +196,59 @@ def _business_day(date, days, holidays):
     closed = np.array(list(holidays), dtype='datetime64[D]')
     return pd.Timestamp(np.busday_offset(np.datetime64(pd.Timestamp(date).date(), 'D'), days, roll='forward',
                                          holidays=closed))
+
+
+def _calls(scenario, state, pnl, kinds, after, shocked_fund, date):
+    """Margin, collateral and haircut calls (negative: paid by the fund), by date."""
+    tomorrow = _business_day(date, 1, state.holidays)
+    calls = {}
+    futures = [a for a in pnl.index if kinds.get(a) == 'future']
+    if futures:
+        variation = pnl.loc[futures, 'pnl_orders'].sum()
+        margins = state.initial_margins if state.initial_margins is not None else pd.Series(dtype=float)
+        rise = sum(abs(after[a]) * margins.get(a, 0.0) for a in futures) * (scenario.initial_margin - 1.0)
+        flow = variation - rise
+        if flow < 0:  # the excess of the margin accounts pays first
+            flow = min(flow + state.margin_excess, 0.0)
+        calls['margin'] = pd.Series({tomorrow: flow}) if flow else pd.Series(dtype=float)
+    otc = [a for a in pnl.index if kinds.get(a) in ('swap', 'cds_sold', 'cds_bought', 'forward_leg', 'derivative')]
+    flows = {}
+    for counterparty in sorted({(state.counterparties or {}).get(a) for a in otc} - {None}):
+        agreement = (state.agreements or {}).get(counterparty)
+        if agreement is None:
+            continue
+        assets = [a for a in otc if state.counterparties.get(a) == counterparty]
+        values = state.otc_values if state.otc_values is not None else pd.Series(dtype=float)
+        before = float(sum(values.get(a, 0.0) for a in assets))
+        moved = before + float(pnl.loc[assets, 'pnl_orders'].sum())
+
+        def held(value):  # collateral held by the fund (positive) or posted (negative)
+            return np.sign(value) * max(abs(value) - agreement.threshold, 0.0)
+        flow = held(moved) - held(before)
+        if abs(flow) >= max(agreement.minimum_transfer, 1e-12):
+            day = _business_day(date, agreement.lag, state.holidays)
+            flows[day] = flows.get(day, 0.0) + flow
+    calls['collateral'] = pd.Series(flows, dtype=float)
+    haircuts = {}
+    for contract in state.contracts or []:
+        if contract.kind == 'reverse_repo' or not contract.live(date) or not contract.cash or not contract.security:
+            continue
+        if contract.security not in shocked_fund.index:
+            raise ValueError('No price of {}, given in the contract {}'.format(contract.security, contract.name))
+        price = state.prices[contract.security] * _fx_rate(state, contract.security)
+        before = contract.quantity * price
+        moved = contract.quantity * shocked_fund[contract.security]
+        debt = _cash(contract, date)
+        allowed = moved * (debt / before - scenario.haircut)
+        if debt > allowed:
+            haircuts[tomorrow] = haircuts.get(tomorrow, 0.0) - (debt - allowed)
+    calls['haircuts'] = pd.Series(haircuts, dtype=float)
+    return calls
+
+
+def _fx_rate(state, asset):
+    currency = (state.currencies or {}).get(asset, state.fund_currency)
+    return 1.0 if state.fx is None else float(state.fx[currency])
 
 
 def _one(scenario, state):
@@ -240,9 +322,10 @@ def _one(scenario, state):
     # cash available, by date and source
     tomorrow = _business_day(date, 1, state.holidays)
     sources = {'cash': pd.Series({date: state.cash + order_cash})}
-    margin = pnl.loc[derivative[pnl.index], 'pnl_orders'].sum()
-    if margin:
-        sources['margin'] = pd.Series({tomorrow: margin})
+    calls = _calls(scenario, state, pnl, kinds, after, shocked_fund, date)
+    for name, flows in calls.items():
+        if len(flows):
+            sources[name] = flows
     currency_cash = sum(after[a] * prices[a] * rate_after[a] for a in assets if kinds.get(a) == 'currency')
     if currency_cash:
         sources['currencies'] = pd.Series({tomorrow: currency_cash})
@@ -258,10 +341,10 @@ def _one(scenario, state):
         if not ladder.empty:
             sources['target funds'] = ladder.sum(axis=1)
     if contracts:
-        due = financing_ladder(contracts, date, state.fund_currency, None if state.fx is None else
-                               pd.DataFrame([fx], index=[date]), state.holidays)
-        if not due.empty:
-            sources['financing'] = due.sum(axis=1)
+        repayments = financing_ladder(contracts, date, state.fund_currency, None if state.fx is None else
+                                      pd.DataFrame([fx], index=[date]), state.holidays)
+        if not repayments.empty:
+            sources['financing'] = repayments.sum(axis=1)
     cash = pd.DataFrame(sources).fillna(0.0)
     cash = cash.groupby(level=0, dropna=False).sum().sort_index(na_position='last')
     cash.index.name = 'date'
@@ -291,6 +374,8 @@ def _one(scenario, state):
         'redeemable': coverage.at[payment, 'available'] / nav_after if nav_after else np.nan,
         'without_volume': float(sum(after[a] * shocked_fund[a] for a in unsold)),
     }
+    for name, flows in calls.items():
+        summary[name] = float(flows.sum())
 
     # leverage after the shock: each exposure moves with its own price, or the price of its underlying
     if state.exposures is not None:

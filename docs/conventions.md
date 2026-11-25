@@ -313,8 +313,13 @@ the target funds or change their terms (a gate, a suspension). `run_stress` appl
 (`FundState`) with the modules of the previous sections:
 
 * the PnL, with the open orders the shock triggers, the stops kept by a broker reported but not executed;
+* the calls the shock brings: the variation margin of the futures and the rise of their initial margins (the
+  excess of the margin accounts paying first); the collateral of the OTC derivatives under the agreement of each
+  counterparty (`CollateralAgreement`: threshold, minimum transfer, lag); the margin calls of the repos and of the
+  cash collateral of securities lending when their securities fall or the haircut rises. The options bought pay
+  nothing until they are sold;
 * the cash available to pay the redemptions, date by date: the cash of the fund and of the stops executed, the
-  variation margin of the derivatives (the next business day), the currency balances, the listed assets sold at a
+  calls, the currency balances, the listed assets sold at a
   share of their stressed volume, the target funds at their terms, the end of the financing contracts;
 * the tools of the fund (`FundTools`), which a scenario can change: swing pricing (the redeeming investors paid at
   a NAV lowered by the swing factor above a threshold of redemptions, the difference staying in the fund),
@@ -388,9 +393,9 @@ the target funds or change their terms (a gate, a suspension). `run_stress` appl
 **Stress scenarios**
 * The shock is instantaneous, one change per asset: the prices do not move further while the fund sells, the
   redemptions come in one wave, and the volume is cut by one factor.
-* The derivatives pay their PnL as variation margin the next business day; a rise of the initial margins, the calls
-  of collateral under OTC agreements, the haircuts of the financing contracts are not stressed. The exposures of the
-  options move with their underlying, their delta unchanged.
+* The initial margin of the OTC derivatives (uncleared margin rules) and of the options written is not stressed;
+  the collateral received is counted as cash, the collateral posted in securities is not distinguished. The
+  exposures of the options move with their underlying, their delta unchanged.
 * The swing factor is given, not computed from the costs of the sales; the slice paid in kind is taken at once,
   for all the dealing dates; the gate is a fraction of the NAV after the shock, held constant.
 
