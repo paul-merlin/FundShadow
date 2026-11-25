@@ -41,6 +41,7 @@ Custody and orders
    target_funds
    liquidity
    leverage
+   stress
 
 Instruments
 -----------

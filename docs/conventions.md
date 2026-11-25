@@ -305,7 +305,24 @@ criteria of a hedge: the same asset class, a reduction of the risk, and in the w
 (the positions of the date applied to the past price changes). `check_exemptions` checks that the derivatives
 exempted as combined with cash are covered by cash.
 
-## 11. Known limits
+## 11. Stress scenarios
+
+A scenario (`stress.Scenario`) shocks the prices (by asset, by asset class, one shock for the rest), the exchange
+rates and the volumes, and asks for redemptions, a fraction of the NAV after the shock. It can also bring a run on
+the target funds or change their terms (a gate, a suspension). `run_stress` applies it to the fund at a date
+(`FundState`) with the modules of the previous sections:
+
+* the PnL, with the open orders the shock triggers, the stops kept by a broker reported but not executed;
+* the cash available to pay the redemptions, date by date: the cash of the fund and of the stops executed, the
+  variation margin of the derivatives (the next business day), the currency balances, the listed assets sold at a
+  share of their stressed volume, the target funds at their terms, the end of the financing contracts;
+* the coverage of the redemptions at their payment date: the cash available over the amount, the shortfall, the
+  first date the cash covers them, and the largest redemption the fund can pay then;
+* the leverage after the shock.
+
+`historical_shocks` gives the shocks of a past period from the prices (March 2020, for instance).
+
+## 12. Known limits
 
 **Liability side**
 * Equalisation: whole lots only (a partial redemption of a lot is not followed), and the credits are
@@ -364,6 +381,14 @@ exempted as combined with cash are covered by cash.
   derivative on another share), are left to judgement; the exemptions of Article 8(4) (a swap of the performance of
   assets held) are not checked.
 
+**Stress scenarios**
+* The shock is instantaneous, one change per asset: the prices do not move further while the fund sells, the
+  redemptions come in one wave, and the volume is cut by one factor.
+* The derivatives pay their PnL as variation margin the next business day; a rise of the initial margins, the calls
+  of collateral under OTC agreements, the haircuts of the financing contracts are not stressed. The exposures of the
+  options move with their underlying, their delta unchanged.
+* The fund's own tools (swing pricing, its own gate, redemptions in kind) are not applied to the redemptions.
+
 **Custody and orders**
 * Custody: a split between the trade and its settlement is not applied to the quantity still pending; the
   settlement cycles are by market, to be overridden by asset for bonds, funds and other instruments; the shares
@@ -373,7 +398,7 @@ exempted as combined with cash are covered by cash.
 * Orders: one price shock per asset, without market impact or partial executions; a stop executes on the path from
   the price before the shock to the shocked price, either gradual or a gap.
 
-## 12. Possible improvements
+## 13. Possible improvements
 
 * **Custody view**: the penalties of the failed settlements under the settlement discipline of CSDR (daily rates
   by type of asset); market claims.
