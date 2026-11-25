@@ -39,6 +39,7 @@ Custody and orders
    custody
    orders
    target_funds
+   liquidity
 
 Instruments
 -----------

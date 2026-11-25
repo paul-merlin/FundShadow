@@ -66,6 +66,9 @@ progress.
   subscriptions and redemptions, gates at the level of the fund or of the investor, lock-ups lot by lot,
   redemption fees, suspensions, side pockets), when an order is dealt and paid, and the cash a portfolio of target
   funds pays back, date by date, in a run.
+* `liquidity`: days to sell each position at a participation in its average daily volume, stressed or not, the
+  cash freed day by day (each position at its own pace, or pro rata), the buckets of days of the AIFMD reporting,
+  and the participation the fund actually took, from its executions.
 * `orders`: the orders placed and not executed yet (stop, limit, stop-limit, market), where they rest (order book
   of the exchange, broker, not sent), and a price shock with the orders it triggers, gradual or in a gap.
 * `share`: the share-portfolio, which carries any attribution of the fund over to the return of one share, without

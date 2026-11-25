@@ -216,6 +216,23 @@ An asset can have its own cycle, before the cycle of its market, and a purchase 
 for instance `{**SETTLEMENT_CYCLES, 'FUND_X': {'buy': 2, 'sell': 4}}`. The subscriptions and redemptions of the
 fund itself can also have two cycles (`flow_cycle={'subscription': 2, 'redemption': 3}`).
 
+The cash of a corporate action given with a payment date (`payment_date`) is a receivable from the ex-date to the
+payment date: in the NAV, not in the settled cash, and in the cash expected (`receivables`, `ladder`). A dividend in a
+currency the fund has no account in stays in that currency until the payment date, and is converted at the rate of
+that date, as the custodian does: the exchange PnL of the receivable is in the NAV.
+
+**Orders** (`orders`). The orders placed and not executed yet change what the fund will hold if the market moves: a
+stop-loss sells a falling position, a buy limit order buys more of it. `open_orders` gives them at any time, with the
+quantity not executed yet; `stress_with_orders` applies a price shock with the orders it triggers. A gradual move
+executes them at their price; a gap executes the stops at the shocked price, and a stop-limit not at all when the
+price jumps beyond its limit. Only the orders resting in the order book of the exchange are executed by default: a
+stop kept by the broker, or not sent, is reported but not counted as a protection.
+
+## 9. Liquidity
+
+What the fund can sell, and when it is paid: the target funds at the terms of their prospectus, the listed assets at
+a share of their volume. Both give cash by date, which `liquidity.combine` adds up.
+
 **Target funds** (`target_funds`). A target fund is not sold on a market: an order is dealt at one of its NAV dates,
 if it reaches the fund before the cut-off less the notice period, and paid a number of business days after that NAV
 date. `FundTerms` holds the terms of the prospectus: the NAV dates (daily, weekly, monthly, quarterly, or a list),
@@ -241,19 +258,17 @@ on the terms themselves (a gate triggered, a suspension) changes them with `data
 gives their cycles to the custody view: the executions of a target fund are dated at their NAV date, and a
 redemption fee is a cost of the execution.
 
-The cash of a corporate action given with a payment date (`payment_date`) is a receivable from the ex-date to the
-payment date: in the NAV, not in the settled cash, and in the cash expected (`receivables`, `ladder`). A dividend in a
-currency the fund has no account in stays in that currency until the payment date, and is converted at the rate of
-that date, as the custodian does: the exchange PnL of the receivable is in the NAV.
+**Liquidity of the assets** (`liquidity`). A position is sold at most a fraction of its average daily volume a day
+(`participation`, 20% by default), the volume scaled down in a stress (`stress`). The volume is an input: the
+addressable volume (the lit venues, the auctions and the dark pools) is the right one; the main market alone
+understates the liquidity of a European share, the volume with every trade reported OTC overstates it. The same
+definition for every fund matters more than its precision: it makes the results comparable.
+`liquidation_schedule` gives the cash freed day by day, each position at its own pace or all of them pro rata;
+`liquidity_profile` sorts it into the buckets of days of the AIFMD reporting (1, 2-7, 8-30, 31-90, 91-180, 181-365,
+more than 365 days); `combine` adds the cash paid back by the target funds. `observed_participation` measures, from
+the executions of the fund, the share of the volume it actually took, to calibrate the participation.
 
-**Orders** (`orders`). The orders placed and not executed yet change what the fund will hold if the market moves: a
-stop-loss sells a falling position, a buy limit order buys more of it. `open_orders` gives them at any time, with the
-quantity not executed yet; `stress_with_orders` applies a price shock with the orders it triggers. A gradual move
-executes them at their price; a gap executes the stops at the shocked price, and a stop-limit not at all when the
-price jumps beyond its limit. Only the orders resting in the order book of the exchange are executed by default: a
-stop kept by the broker, or not sent, is reported but not counted as a protection.
-
-## 9. Known limits
+## 10. Known limits
 
 **Liability side**
 * Equalisation: whole lots only (a partial redemption of a lot is not followed), and the credits are
@@ -297,6 +312,12 @@ stop kept by the broker, or not sent, is reported but not counted as a protectio
   unknown.
 * Not modelled: the holdback of a part of the redemption until the audit of the target fund.
 
+**Liquidity**
+* One volume and one participation by asset, constant over the liquidation; the cost of a sale is a fraction of its
+  value, not a function of its size; the price does not move while the fund sells.
+* Bonds, derivatives and assets without a volume are left out; the cash freed is dated at the sale, not at its
+  settlement.
+
 **Custody and orders**
 * Custody: a split between the trade and its settlement is not applied to the quantity still pending; the
   settlement cycles are by market, to be overridden by asset for bonds, funds and other instruments; the shares
@@ -306,7 +327,7 @@ stop kept by the broker, or not sent, is reported but not counted as a protectio
 * Orders: one price shock per asset, without market impact or partial executions; a stop executes on the path from
   the price before the shock to the shocked price, either gradual or a gap.
 
-## 10. Possible improvements
+## 11. Possible improvements
 
 * **Custody view**: the penalties of the failed settlements under the settlement discipline of CSDR (daily rates
   by type of asset); market claims.
