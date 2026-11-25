@@ -18,7 +18,7 @@ paper. `examples/walkthrough.py` runs every step below, in this order, on an inv
 | Ownership `o_{c,j}` (Eq. 4), NAV (Eq. 5), centralisation (Eq. 6) | `fund.run_fund`, which returns a `FundHistory`: columns `ownership`, `nav`, `shares`, `value` |
 | Provisions `τ_{c,j}`: management fees, class-specific PnL | `ShareClass(fee=...)`; `run_fund(charges=...)` for charges observed; `run_fund(overlays=...)` for a currency hedge borne by one class |
 | Performance fee of the fund of funds (Section 4.2), provisioned with the gain of the fund over 2019 | an observed charge, `run_fund(charges=...)`; `fees.PerformanceFee`, through `ShareClass(performance_fee=...)`, models a performance fee from its rules instead |
-| Launch of a class at its initial price | `ShareClass(initial_price=...)` |
+| Launch of a class at its initial price | `ShareClass(initial_price=...)`; or a start from an inventory instead of the launch: `run_fund(opening=...)` (`inventory` module) |
 
 ## Section 3: decomposing the PnL
 

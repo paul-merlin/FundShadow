@@ -123,6 +123,30 @@ class PerformanceProvision:
         self.year_start_nav = nav
         self.counters = []        # underperformances to catch up, oldest first: [age, amount]
 
+    def snapshot(self):
+        """State after the flows of the last date settled, in the class currency, for an inventory (None before the
+        launch): ``reference`` (reference NAV per share grown at the reference indicator, the high-water mark for
+        the method 'hwm'), ``reference_date``, ``year_start_nav``, ``indexed`` (assets of the fictitious fund),
+        ``underperformances`` (``(age, amount)`` to catch up, oldest first) and ``first_crystallisation``."""
+        if not self.launched:
+            return None
+        return {'reference': self.reference * self.reference_growth, 'reference_date': self.reference_date,
+                'year_start_nav': self.year_start_nav, 'indexed': self.indexed,
+                'underperformances': tuple((age, amount) for age, amount in self.counters),
+                'first_crystallisation': self.first}
+
+    def restore(self, provision, reference, reference_date, year_start_nav, indexed, underperformances=(),
+                first_crystallisation=None):
+        """Start from the state of an inventory (see :meth:`snapshot`), the provision after the flows included."""
+        self.launched = True
+        self.provision = provision
+        self.reference, self.reference_growth = reference, 1.0
+        self.reference_date = pd.Timestamp(reference_date)
+        self.year_start_nav = year_start_nav
+        self.indexed = indexed
+        self.counters = [[age, amount] for age, amount in underperformances]
+        self.first = pd.Timestamp(first_crystallisation)
+
     def _outperformance(self, gross, shares):
         """Outperformance of the period, in amount for 'indexed', per share otherwise."""
         if self.fee.method == 'indexed':

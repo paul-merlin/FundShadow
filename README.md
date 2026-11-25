@@ -48,6 +48,9 @@ progress.
   timing PnL.
 * `fund`: share classes, management fees, observed charges, overlays of single classes (currency hedges),
   centralisations and NAV, valued daily, weekly or monthly.
+* `inventory`: the fund started from an audited inventory (positions, shares and NAV of each class, state of the
+  performance fee) instead of its launch, so that only the data since that date are needed; the inventory
+  computed by the toolbox at a date, to reconcile it with the audited one.
 * `fees`: performance fees provisioned at each NAV (indexed asset, reference NAV or high-water mark, against an index
   and/or a hurdle, five-year catch-up of underperformance, crystallisation on redemptions), following the AFG-AFTI
   guide and the ESMA guidelines.

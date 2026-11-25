@@ -24,6 +24,7 @@ import pandas as pd
 
 from fundshadow.attribution import decompose_timeseries, holdings
 from fundshadow.fees import PerformanceFee, PerformanceProvision
+from fundshadow.inventory import _check as _check_inventory
 
 
 @dataclass
@@ -56,10 +57,13 @@ class FundHistory:
     flows, ``gross_nav`` (the NAV before the performance fee provision), ``hwm`` (the high-water mark grown at the
     reference indicator, for the method 'hwm') and ``crystallisation`` (True when the provision is crystallised at
     the date, the end of a financial year).
+    ``fee_states`` maps ``(date, class)`` to the state of the performance fee after the flows of the date
+    (:meth:`fundshadow.fees.PerformanceProvision.snapshot`), for :func:`fundshadow.inventory.inventory_at`.
     """
     fund: pd.DataFrame
     classes: pd.DataFrame
     share_classes: dict = field(default_factory=dict)
+    fee_states: dict = field(default_factory=dict)
 
     def share_class(self, name):
         return self.classes.xs(name, level='share_class')
@@ -128,7 +132,7 @@ def _open_value(strategy, dates):
     return (held * strategy.closes[held.columns]).sum(axis=1).reindex(dates).fillna(0.0).to_numpy()
 
 
-def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None, overlays=None):
+def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None, overlays=None, opening=None):
     """Value the fund and its share classes at every valuation date of the strategy.
 
     :param strategy: investment strategy of the fund (:class:`fundshadow.portfolio.Strategy`)
@@ -145,6 +149,9 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None, ov
         :class:`fundshadow.portfolio.Strategy` on the same valuation dates: the currency hedge of a hedged class,
         whose PnL is borne by that class only (column ``overlay``), the other PnL of the fund being shared by the
         classes in proportion to their value.
+    :param opening: an inventory (:class:`fundshadow.inventory.Inventory`) at the first valuation date, from which
+        the classes start instead of a launch: the flows, the charges and the trades of that date are in the
+        inventory, and those given are after it (see :mod:`fundshadow.inventory`)
     :rtype: FundHistory
     """
     dates = strategy.dates
@@ -155,7 +162,11 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None, ov
     j = dates.searchsorted(pd.to_datetime(flows['timestamp']), side='left')
     if (j == len(dates)).any():
         raise ValueError('Some flows happen after the last valuation date')
-    if j.min() != 0:
+    if opening is not None:
+        _check_inventory(opening, dates, classes)
+        if (j == 0).any():
+            raise ValueError('The flows of the date of the inventory are already in it')
+    elif len(j) == 0 or j.min() != 0:
         raise ValueError('The fund must be launched by a subscription at the first valuation date')
     # amount paid in the class currency when the price of the orders is given, NaN otherwise
     orders = flows.assign(j=j, amount=flows['delta_shares'] * flows['nav'] if 'nav' in flows else np.nan,
@@ -194,8 +205,31 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None, ov
     shares = dict.fromkeys(names, 0.0)
     ownership = dict.fromkeys(names, 0.0)
     aum = 0.0
-    fund_rows, class_rows = [], []
+    fund_rows, class_rows, fee_states = [], [], {}
+    if opening is not None:
+        for state in opening.classes:
+            name, x = state.share_class, rates[state.share_class][0]
+            shares[name], value[name], carried[name] = state.shares, state.shares * state.nav / x, state.provision / x
+            if name in performance:
+                performance[name].restore(**state.fee_state(dates[0], classes[name].performance_fee))
+        aum = sum(value.values())
+        ownership = {name: value[name] / aum for name in names}
     for k, date in enumerate(dates):
+        if opening is not None and k == 0:
+            # the inventory: the classes are launched at their NAV, with their provision
+            for name in names:
+                state, x = performance.get(name), rates[name][0]
+                nav = value[name] * x / shares[name] if shares[name] else np.nan
+                gross_nav = (value[name] + carried[name]) * x / shares[name] if shares[name] else np.nan
+                hwm = (state.reference * state.reference_growth if state and state.launched and
+                       state.fee.method == 'hwm' else np.nan)
+                held_overlay = overlay_value[name][0] if name in overlay_value else 0.0
+                class_rows.append((date, name, 0.0, held_overlay, 0.0, 0.0, 0.0, 0.0, carried[name], 0.0, nav, nav,
+                                   shares[name], value[name], shares[name], value[name], x, gross_nav, hwm, False))
+                if state:
+                    fee_states[(date, name)] = state.snapshot()
+            fund_rows.append((date, 0.0, aum, 0.0, aum, aum, sum(values[0] for values in overlay_value.values())))
+            continue
         gross = aum + period_pnl[k]
         overlay_total = 0.0
         fees, flow_total = 0.0, 0.0
@@ -242,6 +276,8 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None, ov
             else:
                 crystallised = 0.0
             carried[name] = state.provision / x if state else 0.0
+            if state:
+                fee_states[(date, name)] = state.snapshot()
             flow = amount / x
             value[name] = before + flow
             shares[name] += delta
@@ -266,4 +302,4 @@ def run_fund(strategy, flows, share_classes, fx, fund_currency, charges=None, ov
                                                 'value', 'fx', 'gross_nav', 'hwm', 'crystallisation']
                            ).set_index(['date', 'share_class'])
     history['ownership'] = history['value'] / fund['aum'].reindex(history.index.get_level_values('date')).to_numpy()
-    return FundHistory(fund=fund, classes=history, share_classes=classes)
+    return FundHistory(fund=fund, classes=history, share_classes=classes, fee_states=fee_states)

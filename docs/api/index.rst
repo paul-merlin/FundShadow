@@ -24,6 +24,7 @@ Fund and share classes
    :maxdepth: 1
 
    fund
+   inventory
    fees
    equalisation
    share

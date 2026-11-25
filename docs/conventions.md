@@ -173,6 +173,19 @@ they differ from the model) are entered by hand with `run_fund(charges=...)`, by
 Flows are numbers of shares by class. They are executed at the rebuilt NAV, or at the official NAV when it is given
 (`flows['nav']`).
 
+**Starting from an inventory**
+
+Rebuilding a fund from its launch needs every input since then. The fund can start instead from an inventory
+(`inventory`), typically the last audited one, at the end of the financial year, when the performance fee is
+crystallised: its positions, and for each class its number of shares, its NAV and the state of its performance fee
+(provision, high-water mark or reference NAV and its date, underperformances to catch up). The positions are
+opened at their inventory price, so they bring no execution PnL, and the cash in the fund currency is the net assets
+less the positions. Only the executions, flows, charges and corporate actions after the inventory date are needed.
+
+`inventory_at` gives the inventory computed by the toolbox at any valuation date, to reconcile it with the audited
+one. Restarting from it gives the same results after that date as the whole history (checked to `1e-13` on the
+fund of the paper).
+
 **Flow split: conviction versus flow-driven trades**
 
 `flows.split_flows` splits the strategy into the trades decided by the manager (conviction) and the trades that
@@ -185,6 +198,10 @@ are conviction trades.
 **Liability side**
 * Equalisation: whole lots only (a partial redemption of a lot is not followed), and the credits are
   invested with the fund, as part of its provision.
+* Inventory: the excess of a margin account over the initial margin is not part of it (the futures module starts
+  its tracking again from the inventory date); nor is a currency account with a zero balance, so the cash of a
+  corporate action in that currency is converted into the fund currency unless `corporate_cash='local'`; the
+  equalisation lots start again at the inventory date, which is exact at a crystallisation.
 
 **Bonds**
 * Called bonds are redeemed at the call exercised; their prices before are supplied (no option-adjusted model).
@@ -212,12 +229,6 @@ are conviction trades.
 
 ## 9. Possible improvements
 
-* **Opening from an inventory**: start the fund from its last audited inventory (the end of the financial year,
-  when the performance fee is crystallised) instead of its launch, so that only the data since that date are
-  needed. The positions are bought at their inventory price (no execution PnL), the classes start at their number
-  of shares and NAV, and the performance fee takes its state (high-water mark and its date, underperformances to
-  catch up). The reverse function gives the inventory computed by the toolbox at a date, to reconcile it with the
-  audited one; restarting from it must give the same results as the full history.
 * **Dates of a corporate action**: add the record date and the payment date to the description of a corporate
   action, so that the cash of a distribution is a receivable from the ex-date to the payment date.
 * **Custody view**: the toolbox gives the view of the fund administrator, by trade date, which values the fund. The
