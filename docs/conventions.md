@@ -193,7 +193,33 @@ invest subscriptions or pay redemptions (flow-driven). It needs the time between
 the centralisation (`window`, 5 hours by default). Trades in that window may absorb the flows; trades outside it
 are conviction trades.
 
-## 8. Known limits
+## 8. Three views: administrator, custodian, orders
+
+The strategy and the NAV are the view of the **fund administrator**: trades at their trade date, which values the
+fund. Two other views follow the same fund at other moments of the life of a trade.
+
+**Custodian** (`custody`). Each execution has two legs, the securities and the cash, which move at their settlement
+date: expected (the trade date plus the cycle of the market, `custody.SETTLEMENT_CYCLES`: T+1 in the United States,
+T+2 in Europe, the United Kingdom and Switzerland until 11 October 2027, then T+1), and actual, from the custody
+statements. `custody_view` gives at each valuation date:
+
+* the trades pending settlement, by counterparty, and those past their expected date (failed settlements);
+* the settled positions and the settled cash by currency (the cash of the administrator less the cash not settled
+  yet, subscriptions and redemptions included), and the cash expected at each future date (`ladder`);
+* the settlement exposure to each counterparty: under delivery versus payment (DVP), the cost of replacing the
+  trade at the current price, `max(q (P - p), 0)`; when the fund gave its leg without receiving the other one (a
+  free delivery, a payment without delivery: FX outside CLS, some target funds), the whole amount due.
+
+Without custody statements, the view is a projection: every leg settles at its expected date.
+
+**Orders** (`orders`). The orders placed and not executed yet change what the fund will hold if the market moves: a
+stop-loss sells a falling position, a buy limit order buys more of it. `open_orders` gives them at any time, with the
+quantity not executed yet; `stress_with_orders` applies a price shock with the orders it triggers. A gradual move
+executes them at their price; a gap executes the stops at the shocked price, and a stop-limit not at all when the
+price jumps beyond its limit. Only the orders resting in the order book of the exchange are executed by default: a
+stop kept by the broker, or not sent, is reported but not counted as a protection.
+
+## 9. Known limits
 
 **Liability side**
 * Equalisation: whole lots only (a partial redemption of a lot is not followed), and the credits are
@@ -224,20 +250,20 @@ are conviction trades.
   instance) is the business day after the payment date (FINRA Rule 11140): the custodian shows the new shares a
   day or two before the price falls. The positions of the toolbox then differ from the custody statements over those
   days; the valuation is right.
-* Trades move the cash at their trade date, not at their settlement date: the toolbox values the fund (trade-date
-  accounting, as the NAV), it does not project the cash.
+* The strategy and the NAV move the cash at the trade date (trade-date accounting, as the NAV); the custody view
+  (section 8) follows the settlement dates, but for the executions and the flows only: the cash of corporate actions
+  and the charges are settled at their date.
 
-## 9. Possible improvements
+**Custody and orders**
+* Custody: a split between the trade and its settlement is not applied to the quantity still pending; the
+  settlement cycles are by market, to be overridden for bonds, funds and other instruments.
+* Orders: one price shock per asset, without market impact or partial executions; a stop executes on the path from
+  the price before the shock to the shocked price, either gradual or a gap.
+
+## 10. Possible improvements
 
 * **Dates of a corporate action**: add the record date and the payment date to the description of a corporate
   action, so that the cash of a distribution is a receivable from the ex-date to the payment date.
-* **Custody view**: the toolbox gives the view of the fund administrator, by trade date, which values the fund. The
-  view of the custodian would follow the same executions by settlement date: the expected settlement date
-  (settlement cycles by market and instrument: T+1 in the United States, T+2 in Europe until October 2027, bonds, FX
-  spot, subscriptions and redemptions of target funds; payment dates of the corporate actions) and the actual one,
-  from the custody statements. The gap between the two views is the trades not settled yet, by counterparty. It
-  gives:
-  * the settled cash and securities of each account, and the cash expected at each date (liquidity);
-  * the late deliveries (failed settlements), and their cost under the settlement discipline of CSDR;
-  * the settlement risk: for a delivery versus payment (DVP), the cost of replacing a failed trade at the current
-    price; for a free delivery or a payment without delivery (FX outside CLS, some target funds), the whole amount.
+* **Custody view**: the penalties of the failed settlements under the settlement discipline of CSDR (daily rates
+  by type of asset), the payment dates of the corporate actions, and the settlement cycles of the target funds
+  read from their prospectus.

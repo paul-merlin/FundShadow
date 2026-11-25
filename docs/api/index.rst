@@ -30,6 +30,15 @@ Fund and share classes
    share
    flows
 
+Custody and orders
+------------------
+
+.. toctree::
+   :maxdepth: 1
+
+   custody
+   orders
+
 Instruments
 -----------
 
