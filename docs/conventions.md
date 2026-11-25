@@ -212,6 +212,40 @@ statements. `custody_view` gives at each valuation date:
 
 Without custody statements, the view is a projection: every leg settles at its expected date.
 
+An asset can have its own cycle, before the cycle of its market, and a purchase and a sale can settle differently,
+for instance `{**SETTLEMENT_CYCLES, 'FUND_X': {'buy': 2, 'sell': 4}}`. The subscriptions and redemptions of the
+fund itself can also have two cycles (`flow_cycle={'subscription': 2, 'redemption': 3}`).
+
+**Target funds** (`target_funds`). A target fund is not sold on a market: an order is dealt at one of its NAV dates,
+if it reaches the fund before the cut-off less the notice period, and paid a number of business days after that NAV
+date. `FundTerms` holds the terms of the prospectus: the NAV dates (daily, weekly, monthly, quarterly, or a list),
+the cut-off (business days before the NAV date and time), the notices and the settlement cycles of subscriptions
+and redemptions, and what can hold a redemption back:
+
+* a **gate** lets out at most a fraction of the fund (shared pro rata between the requests of all its investors) or
+  of the holding of the investor at each NAV date; the rest is carried to the next NAV date, or cancelled and sent
+  again with its notice;
+* a **lock-up** forbids the redemption for a period after the subscription (hard), or charges a fee (soft). It
+  runs lot by lot: `lots` gives the lots held from the executions (each subscription opens a lot, each redemption
+  takes the oldest first, or the newest with `lot_order='lifo'`), or from the register of the target fund at an
+  inventory;
+* a **redemption fee** is kept by the target fund;
+* a **suspension** removes the NAV dates of a period: the orders wait for its end;
+* a **side pocket** sets apart a fraction of the target fund: a redemption pays the rest at once, and the side
+  pocket at its release, at a date often unknown.
+
+`order_dates` gives the NAV date and the settlement date of an order sent now; `redemption_schedule` the
+redemptions of an order, with the requests of the other investors in a run; `redemption_ladder` the cash the target
+funds of the portfolio pay back, by date, net of the fees, the side pockets without a release date apart. A stress
+on the terms themselves (a gate triggered, a suspension) changes them with `dataclasses.replace`. `settlement_cycles`
+gives their cycles to the custody view: the executions of a target fund are dated at their NAV date, and a
+redemption fee is a cost of the execution.
+
+The cash of a corporate action given with a payment date (`payment_date`) is a receivable from the ex-date to the
+payment date: in the NAV, not in the settled cash, and in the cash expected (`receivables`, `ladder`). A dividend in a
+currency the fund has no account in stays in that currency until the payment date, and is converted at the rate of
+that date, as the custodian does: the exchange PnL of the receivable is in the NAV.
+
 **Orders** (`orders`). The orders placed and not executed yet change what the fund will hold if the market moves: a
 stop-loss sells a falling position, a buy limit order buys more of it. `open_orders` gives them at any time, with the
 quantity not executed yet; `stress_with_orders` applies a price shock with the orders it triggers. A gradual move
@@ -242,28 +276,38 @@ stop kept by the broker, or not sent, is reported but not counted as a protectio
 * The ISDA model of the CDS uses the discount curve supplied, not the ISDA standard curve.
 
 **Corporate actions and cash**
-* The cash of a dividend or a coupon is received at the ex-date, not at the payment date: there is no receivable.
-  The PnL is the same, but the cash is available one or two weeks too early, and the exchange PnL between the
-  ex-date and the payment of a dividend in a foreign currency is borne by the currency balance instead of the
-  receivable.
+* Without a payment date, the cash of a dividend or a coupon is received at the ex-date: the PnL is the same, but
+  the cash is available one or two weeks too early, and a dividend converted into the fund currency is converted at
+  the rate of the ex-date. Give `payment_date` for the cash to be a receivable until it is paid.
+* The record date is not needed: the trades before the ex-date carry the entitlement, even if they settle after
+  the record date (the custodians then transfer the cash by a market claim, after the payment date). A claim is not
+  modelled: the cash of a purchase that fails over the record date is shown paid at the payment date.
 * In the United States, the ex-date of a distribution of 25% or more of the value of the security (a split, for
   instance) is the business day after the payment date (FINRA Rule 11140): the custodian shows the new shares a
   day or two before the price falls. The positions of the toolbox then differ from the custody statements over those
   days; the valuation is right.
 * The strategy and the NAV move the cash at the trade date (trade-date accounting, as the NAV); the custody view
-  (section 8) follows the settlement dates, but for the executions and the flows only: the cash of corporate actions
-  and the charges are settled at their date.
+  (section 8) follows the settlement dates of the executions, of the flows, and of the corporate actions given
+  with a payment date; the charges are settled at their date.
+
+**Target funds**
+* The shares of a target fund and the requests of its other investors are held constant over the redemption; the
+  cash is valued at the last NAV, not at the NAV of the dealing date.
+* The side pocket is a fraction of the shares redeemed, valued at the last NAV; its value at the release is
+  unknown.
+* Not modelled: the holdback of a part of the redemption until the audit of the target fund.
 
 **Custody and orders**
 * Custody: a split between the trade and its settlement is not applied to the quantity still pending; the
-  settlement cycles are by market, to be overridden for bonds, funds and other instruments.
+  settlement cycles are by market, to be overridden by asset for bonds, funds and other instruments; the shares
+  delivered by a corporate action (scrip, spin-off) are settled at the ex-date, only the cash waits for the payment
+  date; a payment is never late (no actual payment date); the receivables pending at the date of an inventory are
+  not part of it.
 * Orders: one price shock per asset, without market impact or partial executions; a stop executes on the path from
   the price before the shock to the shocked price, either gradual or a gap.
 
 ## 10. Possible improvements
 
-* **Dates of a corporate action**: add the record date and the payment date to the description of a corporate
-  action, so that the cash of a distribution is a receivable from the ex-date to the payment date.
 * **Custody view**: the penalties of the failed settlements under the settlement discipline of CSDR (daily rates
-  by type of asset), the payment dates of the corporate actions, and the settlement cycles of the target funds
-  read from their prospectus.
+  by type of asset); market claims.
+* **Target funds**: holdbacks.

@@ -32,6 +32,8 @@ Inputs
     ex-date) and optionally ``obtained`` (shares held after the event per share held before, 1 by default:
     ``ratio`` for a split), ``cash`` (``1 + cash distributed / close after``, 1 by default), ``spinoff_asset`` and
     ``spinoff_obtained`` (shares of the spun-off asset received per share held). See :func:`corporate_trades`.
+    Optionally ``payment_date``: the date the cash is paid. From the ex-date to the payment date, the cash is a
+    receivable: in the NAV, but not in the account at the custodian (:attr:`Strategy.payments`).
 """
 from dataclasses import dataclass
 
@@ -49,10 +51,15 @@ class Strategy:
     explicit costs in the fund currency (already in the net price), ``corporate`` flags the fictitious trades of
     corporate actions, ``fx_leg`` the settlement legs in foreign currencies, and ``execution`` identifies the
     execution (or corporate action trade) a trade comes from: a settlement leg has the id of its trade.
+
+    ``payments`` lists the cash of the corporate actions given with a payment date after their ex-date, one row by
+    event and currency: ``date`` (ex-date, as booked), ``payment_date``, ``asset``, ``currency`` and ``cash`` (amount
+    in that currency, positive when received). None when no payment date is given.
     """
     trades: pd.DataFrame
     closes: pd.DataFrame
     ratios: pd.DataFrame
+    payments: pd.DataFrame = None
 
     @property
     def dates(self):
@@ -148,6 +155,9 @@ def _corporate_frame(corporate):
     corporate['cash'] = corporate['cash'].fillna(1.0)
     corporate['spinoff_obtained'] = corporate['spinoff_obtained'].fillna(0.0)
     corporate['date'] = pd.to_datetime(corporate['date'])
+    corporate['payment_date'] = (pd.to_datetime(corporate['payment_date']).dt.normalize()
+                                 if 'payment_date' in corporate else pd.NaT)
+    corporate['event'] = np.arange(len(corporate))
     return corporate
 
 
@@ -236,7 +246,9 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
     :param corporate_cash: currency in which the cash of corporate actions is settled. 'account' (default): in the
         local currency of the asset if the fund already holds an account in it, that is if an execution settled in
         that currency or a trade of that currency happened before, otherwise converted into the fund currency at the
-        close, as a custodian does; 'local': always in the local currency; 'fund': always in the fund currency.
+        close, as a custodian does; 'local': always in the local currency; 'fund': always in the fund currency. A
+        cash converted and paid after its ex-date (``payment_date``) stays in the local currency until the payment
+        date, and is converted at the close rate of that date.
     :param lags: price lag by asset (see :func:`lagged_prices`), for instance 1 for a target fund whose NAV of the
         previous day is the last one known at the valuation of the fund. The ex-dates of its corporate actions are
         moved by the same lag.
@@ -313,7 +325,7 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
             for traded_asset, quantity, price in corporate_trades(position, event, local.at[event.date, asset],
                                                                   spinoff_close):
                 positions[traded_asset] = positions.get(traded_asset, 0.0) + quantity
-                period_rows.append([event.date, traded_asset, j, quantity, price])
+                period_rows.append([event.date, traded_asset, j, quantity, price, event.event, event.payment_date])
         for asset, quantity in traded.get(j, {}).items():
             moved = added.get(asset, [])
             positions[asset] = positions.get(asset, 0.0) + quantity - sum(trades['quantity'].iat[row] for row in moved)
@@ -325,8 +337,10 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
         trades.loc[rescaled, 'quantity'] *= factor[rescaled]
         trades.loc[rescaled, 'price'] /= factor[rescaled]
 
+    payments = None
     if rows:
-        frame = pd.DataFrame(rows, columns=['timestamp', 'asset', 'j', 'quantity', 'net_lc'])
+        frame = pd.DataFrame(rows, columns=['timestamp', 'asset', 'j', 'quantity', 'net_lc', 'event',
+                                           'payment_date'])
         frame['currency'] = frame['asset'].map(lambda asset: currencies.get(asset, fund_currency))
         frame['settlement_currency'] = frame['currency']
         if corporate_cash == 'fund':
@@ -341,14 +355,48 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
             in_fund = (opening.isna() | (frame['timestamp'] <= opening)).to_numpy()
         else:
             raise ValueError("corporate_cash must be 'account', 'local' or 'fund'")
+        # cash paid after the ex-date: a receivable in the local currency until the payment date, converted then
+        frame['payment_date'] = pd.to_datetime(frame['payment_date'])
+        later = (frame['payment_date'] > pd.DatetimeIndex(frame['timestamp']).normalize()).to_numpy()
+        converted = in_fund & later & (frame['currency'] != fund_currency).to_numpy()
+        in_fund = in_fund & ~converted
         frame.loc[in_fund, 'settlement_currency'] = fund_currency
         local_rate = np.array([fx_daily.at[day, currency] for day, currency in zip(frame['timestamp'],
                                                                                   frame['currency'])])
         frame['fx'] = np.where(in_fund, local_rate, 1.0)
         frame['costs_lc'] = 0.0
         first_id = trades['execution'].max() + 1 if len(trades) else 0
-        trades = pd.concat([trades, _with_legs(frame, closes, fx_rate, fund_currency, corporate=True,
-                                               ids=first_id + np.arange(len(frame)))],
-                           ignore_index=True)
+        ids = first_id + np.arange(len(frame))
+        added = [_with_legs(frame, closes, fx_rate, fund_currency, corporate=True, ids=ids)]
+        if later.any():
+            payments, conversions = _payments(frame.assign(id=ids, converted=converted)[later],
+                                              corporate.set_index('event')['asset'], fx_rate, fund_currency)
+            added.append(conversions)
+        trades = pd.concat([trades] + added, ignore_index=True)
     trades = trades.sort_values('timestamp', kind='stable').reset_index(drop=True)
-    return Strategy(trades[TRADE_COLUMNS], closes, ratios)
+    return Strategy(trades[TRADE_COLUMNS], closes, ratios, payments)
+
+
+def _payments(frame, event_asset, fx_rate, fund_currency):
+    """Receivables of the corporate actions paid after their ex-date, and the conversion into the fund currency, at
+    the payment date, of those the custodian converts."""
+    frame = frame.assign(cash=-(frame['quantity'] * frame['net_lc'] * frame['fx']),
+                         gross=(frame['quantity'] * frame['net_lc'] * frame['fx']).abs())
+    keys = ['event', 'settlement_currency']
+    payments = frame.groupby(keys, sort=False).agg(
+        date=('timestamp', 'first'), payment_date=('payment_date', 'first'), cash=('cash', 'sum'),
+        gross=('gross', 'sum'), converted=('converted', 'any'), id=('id', 'first')).reset_index()
+    payments = payments[payments['cash'].abs() > 1e-12 * payments['gross']]  # a spin-off without cash
+    payments['asset'] = payments['event'].map(event_asset)
+    payments = payments.rename(columns={'settlement_currency': 'currency'})
+    dates = fx_rate.index
+    convert = payments[payments['converted'] & (payments['payment_date'] <= dates[-1])]
+    j = dates.searchsorted(pd.DatetimeIndex(convert['payment_date']), side='left')
+    column = convert['currency'].map({c: k for k, c in enumerate(fx_rate.columns)}).to_numpy(dtype=int)
+    rates = fx_rate.to_numpy()[j, column]
+    conversions = pd.DataFrame({
+        'timestamp': convert['payment_date'].to_numpy(), 'asset': convert['currency'].to_numpy(),
+        'quantity': -convert['cash'].to_numpy(float), 'price': rates, 'costs': 0.0, 'corporate': True,
+        'fx_leg': True, 'execution': convert['id'].to_numpy()})
+    columns = ['date', 'payment_date', 'asset', 'currency', 'cash']
+    return payments[columns].sort_values('payment_date', kind='stable').reset_index(drop=True), conversions

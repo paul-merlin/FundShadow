@@ -60,7 +60,12 @@ progress.
 * `custody`: the custody view, by settlement date beside the administrator view by trade date: settlement cycles
   by market (T+1 in the US, T+2 in Europe until October 2027), trades pending settlement, failed settlements,
   settlement exposure by counterparty (replacement cost under delivery versus payment, the whole amount
-  otherwise), settled positions and cash by currency, cash ladder.
+  otherwise), settled positions and cash by currency, receivables of the corporate actions until their payment
+  date, cash ladder.
+* `target_funds`: the dealing terms of the target funds (NAV dates, cut-off, notice period, settlement cycles for
+  subscriptions and redemptions, gates at the level of the fund or of the investor, lock-ups lot by lot,
+  redemption fees, suspensions, side pockets), when an order is dealt and paid, and the cash a portfolio of target
+  funds pays back, date by date, in a run.
 * `orders`: the orders placed and not executed yet (stop, limit, stop-limit, market), where they rest (order book
   of the exchange, broker, not sent), and a price shock with the orders it triggers, gradual or in a gap.
 * `share`: the share-portfolio, which carries any attribution of the fund over to the return of one share, without

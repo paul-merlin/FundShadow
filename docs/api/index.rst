@@ -38,6 +38,7 @@ Custody and orders
 
    custody
    orders
+   target_funds
 
 Instruments
 -----------

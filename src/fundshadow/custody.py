@@ -22,6 +22,12 @@ deliveries (failed settlements) and the settlement exposure to each counterparty
 Without the actual dates, the view is a projection: every leg settles at its expected date. With them, a leg not
 settled by ``as_of`` is failed if it was expected by then, and settles at its expected date otherwise.
 
+A target fund settles at the dates of its prospectus, often later for a redemption than for a subscription: give it
+its own cycle, ``{'buy': 2, 'sell': 4}`` for instance (:func:`settlement_dates`), and ``dvp=False`` when the
+subscription is paid before the shares are registered. The cash of a corporate action given with a payment date
+(``payment_date``, :func:`fundshadow.portfolio.build_strategy`) is a receivable from its ex-date to its payment date:
+counted in the NAV, not in the settled cash.
+
 Executions use the columns of :func:`fundshadow.portfolio.build_strategy`, plus optionally ``market`` (key of the
 settlement cycle), ``settlement_date`` (expected), ``settled``, ``delivered``, ``dvp`` (True by default) and
 ``counterparty`` (the broker).
@@ -46,7 +52,9 @@ SETTLEMENT_CYCLES = {
 }
 
 
-def _cycle(spec, day):
+def _cycle(spec, day, buy=True):
+    if isinstance(spec, dict):
+        spec = spec['buy' if buy else 'sell']
     if np.isscalar(spec):
         return int(spec)
     days = None
@@ -59,28 +67,39 @@ def _cycle(spec, day):
 
 
 def settlement_dates(executions, markets=None, cycles=None, holidays=None):
-    """Expected settlement date of each execution: its trade date plus the cycle of its market, in business days.
+    """Expected settlement date of each execution: its trade date plus the cycle of its asset or of its market, in
+    business days.
+
+    A cycle is a number of days, a sequence of ``(start date, days)`` when it changes, or a dict ``{'buy': cycle,
+    'sell': cycle}`` when purchases and sales settle differently: a target fund settles its subscriptions and its
+    redemptions at the dates set by its prospectus, for instance ``{'buy': 2, 'sell': 4}``.
 
     :param markets: mapping from asset to market (a key of ``cycles``), used when ``executions`` has no column
         ``market``
-    :param cycles: settlement cycles by market, :data:`SETTLEMENT_CYCLES` by default
-    :param holidays: mapping from market to its holidays (dates without settlement), weekends excluded anyway
+    :param cycles: settlement cycles by asset or by market, :data:`SETTLEMENT_CYCLES` by default; the cycle of an
+        asset, when given, comes before the cycle of its market. To add the cycles of some assets to the markets,
+        pass ``{**SETTLEMENT_CYCLES, 'FUND_X': {'buy': 2, 'sell': 4}}``
+    :param holidays: mapping from asset or market to its holidays (dates without settlement), weekends excluded
+        anyway
     :return: Series of dates, aligned on ``executions``
     """
     cycles = SETTLEMENT_CYCLES if cycles is None else cycles
+    holidays = holidays or {}
     if 'market' in executions:
         market = executions['market']
     else:
         market = executions['asset'].map(markets or {})
-    unknown = sorted(set(market[market.isna() | ~market.isin(list(cycles))].astype(str)))
+    key = executions['asset'].where(executions['asset'].isin(list(cycles)), market)
+    unknown = sorted(set(key[key.isna() | ~key.isin(list(cycles))].astype(str)))
     if unknown:
         raise ValueError('No settlement cycle for the markets {}'.format(unknown))
     days = pd.to_datetime(executions['timestamp']).dt.normalize()
+    buys = executions['quantity'].to_numpy(float) > 0 if 'quantity' in executions else np.ones(len(days), bool)
     result = []
-    for day, key in zip(days, market):
-        closed = np.array((holidays or {}).get(key, []), dtype='datetime64[D]')
+    for day, asset, name, buy in zip(days, executions['asset'], key, buys):
+        closed = np.array(holidays.get(asset, holidays.get(name, [])), dtype='datetime64[D]')
         start = np.datetime64(day.date(), 'D')
-        result.append(np.busday_offset(start, _cycle(cycles[key], day), roll='forward', holidays=closed))
+        result.append(np.busday_offset(start, _cycle(cycles[name], day, buy), roll='forward', holidays=closed))
     return pd.Series(pd.to_datetime(np.array(result, dtype='datetime64[D]')), index=executions.index)
 
 
@@ -94,12 +113,15 @@ class CustodyView:
     (settlement date), ``late`` (business days past the expected date), ``dvp`` and ``exposure`` (fund currency).
     ``securities`` are the settled positions (dates x assets), ``exposures`` the settlement exposure by
     counterparty (dates x counterparties), and ``cash`` the settled cash by currency (dates x currencies), when the
-    history of the fund is given.
+    history of the fund is given. ``receivables`` has one row per valuation date and corporate action whose cash is
+    not paid yet (:attr:`fundshadow.portfolio.Strategy.payments`): ``date``, ``asset``, ``ex_date``, ``cash``,
+    ``currency`` and ``expected`` (payment date).
     """
     pending: pd.DataFrame
     securities: pd.DataFrame
     exposures: pd.DataFrame
     cash: pd.DataFrame = None
+    receivables: pd.DataFrame = None
 
     @property
     def fails(self):
@@ -107,9 +129,14 @@ class CustodyView:
         return self.pending[self.pending['late'] > 0]
 
     def ladder(self, date):
-        """Cash expected from the trades pending at ``date``, by expected settlement date and currency."""
-        pending = self.pending[self.pending['date'] == pd.Timestamp(date)]
-        return pending.groupby(['expected', 'currency'])['cash'].sum().unstack(fill_value=0.0)
+        """Cash expected from the trades pending at ``date`` and from the corporate actions not paid yet, by expected
+        date and currency."""
+        date = pd.Timestamp(date)
+        frames = [self.pending[self.pending['date'] == date]]
+        if self.receivables is not None:
+            frames.append(self.receivables[self.receivables['date'] == date])
+        due = pd.concat([frame[['expected', 'currency', 'cash']] for frame in frames])
+        return due.groupby(['expected', 'currency'])['cash'].sum().unstack(fill_value=0.0)
 
 
 def _end(actual, expected, as_of):
@@ -130,7 +157,7 @@ def custody_view(executions, strategy, fund_currency, as_of=None, history=None, 
         leg without an actual date at its expected date
     :param history: result of :func:`fundshadow.fund.run_fund`, to get the settled cash by currency
     :param flow_cycle: settlement cycle of the subscriptions and redemptions of the fund, in business days (with
-        ``history``)
+        ``history``), or a dict ``{'subscription': days, 'redemption': days}``
     :param markets: see :func:`settlement_dates`, used when ``executions`` has no ``settlement_date``, as
         ``cycles`` and ``holidays``
     :rtype: CustodyView
@@ -204,23 +231,44 @@ def custody_view(executions, strategy, fund_currency, as_of=None, history=None, 
     exposures = pending.pivot_table(index='date', columns='counterparty', values='exposure', aggfunc='sum')
     exposures = exposures.reindex(dates).fillna(0.0)
 
+    receivables = _receivables(strategy.payments, dates)
+
     settled_cash = None
     if history is not None:
-        names = sorted(set(currency) | {fund_currency})
+        names = sorted(set(currency) | set(receivables['currency']) | {fund_currency})
         value = (held * strategy.closes[held.columns].ffill()).sum(axis=1) if len(held.columns) else 0.0
         book = pd.DataFrame(0.0, index=dates, columns=names)
         book[fund_currency] = history.fund['aum'] - value - history.fund['overlay_value']
         for name in names:
             if name != fund_currency and name in held:
                 book[name] = held[name]
-        unsettled = pending.pivot_table(index='date', columns='currency', values='cash', aggfunc='sum')
+        unsettled = pd.concat([pending[['date', 'currency', 'cash']], receivables[['date', 'currency', 'cash']]])
+        unsettled = unsettled.pivot_table(index='date', columns='currency', values='cash', aggfunc='sum')
         settled_cash = book - unsettled.reindex(index=dates, columns=names).fillna(0.0)
         if flow_cycle:
             flows = history.fund['flow'].iloc[1:]
             flows = flows[flows != 0]
-            ends = pd.to_datetime(np.busday_offset(flows.index.to_numpy().astype('datetime64[D]'), flow_cycle,
+            if isinstance(flow_cycle, dict):
+                days = np.where(flows.to_numpy() > 0, flow_cycle['subscription'], flow_cycle['redemption'])
+            else:
+                days = np.full(len(flows), int(flow_cycle))
+            ends = pd.to_datetime(np.busday_offset(flows.index.to_numpy().astype('datetime64[D]'), days,
                                                    roll='forward'))
             for day, amount, end in zip(flows.index, flows.to_numpy(), ends):
                 window = (dates >= day) & (dates.normalize() < end)
                 settled_cash.loc[window, fund_currency] -= amount
-    return CustodyView(pending=pending, securities=securities, exposures=exposures, cash=settled_cash)
+    return CustodyView(pending=pending, securities=securities, exposures=exposures, cash=settled_cash,
+                       receivables=receivables)
+
+
+def _receivables(payments, dates):
+    """The cash of the corporate actions booked at their ex-date and not paid yet, at each valuation date."""
+    columns = ['date', 'asset', 'ex_date', 'cash', 'currency', 'expected']
+    if payments is None or payments.empty:
+        return pd.DataFrame(columns=columns).astype({'cash': float})
+    rows = []
+    for date in dates:
+        due = payments[(payments['date'] <= date) & (payments['payment_date'] > date.normalize())]
+        rows.extend((date, row.asset, row.date, row.cash, row.currency, row.payment_date)
+                    for row in due.itertuples())
+    return pd.DataFrame(rows, columns=columns).astype({'cash': float})

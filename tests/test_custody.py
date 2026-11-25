@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from fundshadow import ShareClass, run_fund
-from fundshadow.custody import custody_view, settlement_dates
+from fundshadow.custody import SETTLEMENT_CYCLES, custody_view, settlement_dates
 from fundshadow.portfolio import build_strategy
 
 DATES = pd.bdate_range('2026-03-02', periods=10)  # Monday 2 to Friday 13 March 2026
@@ -105,3 +105,86 @@ def test_settled_cash():
     subscribed = run_fund(strategy, flows, [ShareClass('A', 'EUR')], market()[1], 'EUR').fund.at[D[5], 'flow']
     assert subscribed > 0
     assert cash.at[D[7], 'EUR'] == pytest.approx(99000.0 + subscribed)
+
+
+def test_target_fund_cycles():
+    """A target fund subscribed at T+2 and redeemed at T+4, a holiday of its own, beside an equity at T+2."""
+    frame = pd.DataFrame({'timestamp': [D[0], D[1], D[0]], 'asset': ['F', 'F', 'A'], 'quantity': [10.0, -5.0, 1.0],
+                          'market': [None, None, 'EU']})
+    cycles = {**SETTLEMENT_CYCLES, 'F': {'buy': 2, 'sell': 4}}
+    assert settlement_dates(frame, cycles=cycles).tolist() == [D[2], D[5], D[2]]
+    assert settlement_dates(frame, cycles=cycles, holidays={'F': [D[2]]}).tolist() == [D[3], D[6], D[2]]
+    with pytest.raises(ValueError, match='No settlement cycle'):
+        settlement_dates(frame)
+
+
+def dividend(payment=None):
+    """A dividend of 1 per share of A, ex on Friday 6 March (A at 10.8 after it), paid on Wednesday 11."""
+    frame = pd.DataFrame({'date': [D[4]], 'asset': ['A'], 'ratio': [1 + 1 / 10.8], 'cash': [1 + 1 / 10.8]})
+    return frame if payment is None else frame.assign(payment_date=[payment])
+
+
+def test_dividend_receivable():
+    prices, fx = market()
+    trades = executions()
+    flows = pd.DataFrame({'timestamp': [D[0]], 'share_class': 'A', 'delta_shares': [1000.0]})
+    views, navs = [], []
+    for corporate in (dividend(), dividend(D[7])):
+        strategy = build_strategy(trades, prices, fx, {'US1': 'USD'}, 'EUR', DATES, corporate=corporate)
+        history = run_fund(strategy, flows, [ShareClass('A', 'EUR')], fx, 'EUR')
+        views.append(custody_view(trades, strategy, 'EUR', as_of=D[9], history=history))
+        navs.append(history.fund['aum'])
+    pd.testing.assert_series_equal(navs[0], navs[1])  # a receivable is in the NAV
+    # 50 shares of A entitled: the sale of 50 on Thursday 5, before the ex-date, gives the dividend to the buyer even
+    # if it is not settled (a market claim)
+    payments = build_strategy(trades, prices, fx, {'US1': 'USD'}, 'EUR', DATES, corporate=dividend(D[7])).payments
+    assert payments[['asset', 'currency']].iloc[0].tolist() == ['A', 'EUR']
+    assert payments['cash'].iloc[0] == pytest.approx(50.0)
+    receivables = views[1].receivables
+    assert receivables['date'].tolist() == [D[4], D[5], D[6]]
+    gap = views[0].cash['EUR'] - views[1].cash['EUR']
+    assert gap.to_numpy() == pytest.approx([0, 0, 0, 0, 50, 50, 50, 0, 0, 0])
+    assert views[1].ladder(D[4]).at[D[7], 'EUR'] == pytest.approx(50.0)
+    assert views[0].receivables.empty
+
+
+def test_foreign_dividend_converted_at_payment():
+    """A dollar share bought in euros: no dollar account, the custodian converts the dividend of 2 dollars a share
+    into euros, at the payment date. Until then the fund holds the dollars, a receivable exposed to the dollar."""
+    prices = pd.DataFrame({'U': 100.0}, index=DATES)
+    fx = pd.DataFrame({'EUR': 1.0, 'USD': np.linspace(0.90, 0.99, 10)}, index=DATES)
+    trades = pd.DataFrame({'timestamp': [D[0]], 'asset': ['U'], 'quantity': [10.0], 'price': [100.0],
+                           'settlement_currency': ['EUR'], 'fx': [0.9]})
+    event = pd.DataFrame({'date': [D[2]], 'asset': ['U'], 'ratio': [1.02], 'cash': [1.02]})
+    flows = pd.DataFrame({'timestamp': [D[0]], 'share_class': 'A', 'delta_shares': [1000.0]})
+    aum = {}
+    for payment in (None, D[5]):
+        corporate = event if payment is None else event.assign(payment_date=[payment])
+        strategy = build_strategy(trades, prices, fx, {'U': 'USD'}, 'EUR', DATES, corporate=corporate)
+        aum[payment] = run_fund(strategy, flows, [ShareClass('A', 'EUR')], fx, 'EUR').fund['aum']
+    conversion = strategy.trades[strategy.trades['asset'] == 'USD']
+    assert conversion['quantity'].tolist() == pytest.approx([20.0, -20.0])
+    assert conversion['timestamp'].tolist() == [D[2], D[5]]
+    difference = aum[D[5]] - aum[None]
+    assert difference.iloc[:3].to_numpy() == pytest.approx(0.0)
+    assert difference.iloc[-1] == pytest.approx(20.0 * (0.95 - 0.92))
+    custody = custody_view(trades, strategy, 'EUR', markets={'U': 'US'},
+                           history=run_fund(strategy, flows, [ShareClass('A', 'EUR')], fx, 'EUR'))
+    assert custody.cash.at[D[3], 'USD'] == pytest.approx(0.0)  # not paid yet
+    assert custody.receivables.loc[custody.receivables['date'] == D[3], 'cash'].iloc[0] == pytest.approx(20.0)
+
+
+def test_flow_cycles():
+    """Subscriptions settled at T+1, redemptions at T+3: a redemption on Monday 9 March is paid on Thursday 12."""
+    flows = pd.DataFrame({'timestamp': [D[0], D[5]], 'share_class': 'A', 'delta_shares': [1000.0, -10.0]})
+    prices, fx = market()
+    trades = executions()
+    strategy = build_strategy(trades, prices, fx, {'US1': 'USD'}, 'EUR', DATES)
+    history = run_fund(strategy, flows, [ShareClass('A', 'EUR')], fx, 'EUR')
+    same = custody_view(trades, strategy, 'EUR', as_of=D[9], history=history)
+    split = custody_view(trades, strategy, 'EUR', as_of=D[9], history=history,
+                         flow_cycle={'subscription': 1, 'redemption': 3})
+    redeemed = history.fund.at[D[5], 'flow']
+    assert redeemed < 0
+    gap = split.cash['EUR'] - same.cash['EUR']
+    assert gap.to_numpy() == pytest.approx([0, 0, 0, 0, 0, -redeemed, -redeemed, -redeemed, 0, 0])
