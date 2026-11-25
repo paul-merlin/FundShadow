@@ -23,6 +23,8 @@ progress.
   yield, coupons and redemption booked as corporate actions; ex-coupon periods (gilts), amortizing bonds and calls
   exercised by the issuer; accrued interest at the settlement date (market convention) or at the valuation date
   (fund accounting). Needs QuantLib (`pip install fundshadow[pricing]`).
+* `financing`: repos, reverse repos and securities lending, their cash legs at the repo or rebate rate, the
+  collateral received and reused, the exposure to each counterparty and the cash due at the end of the contracts.
 * `cash`: cash accounts other than the fund's own cash (custodian, broker, margin and collateral accounts, in any
   currency) as assets valued at an accumulation index of their interest rate (ESTR - 10 bp...); cash transfers and
   margin calls as trades; the cash at risk by counterparty, unless segregated or netted, and the loss if it defaults.

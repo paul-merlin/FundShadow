@@ -50,6 +50,7 @@ Instruments
 
    bonds
    cash
+   financing
    futures
    forwards
    options

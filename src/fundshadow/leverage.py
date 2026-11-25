@@ -13,7 +13,10 @@ exposure of a position is its equivalent position in the underlying asset (Annex
   not an exposure;
 * an option: its delta-equivalent exposure, supplied (:func:`fundshadow.options.delta_exposure`);
 * the reinvestment of cash collateral and the reuse of collateral received under repurchase agreements and
-  securities lending (Annex I; CESR/10-788, Box 9), when they are not among the positions (``financing``).
+  securities lending (Annex I; CESR/10-788, Box 9): with the contracts in :mod:`fundshadow.financing`, the cash
+  borrowed is reinvested among the positions and only the collateral reused is added
+  (:func:`fundshadow.financing.reused_collateral`, as ``financing``); without them, the amount reinvested outside
+  the positions, as ``financing``, not to count it twice.
 
 Three measures:
 
@@ -156,6 +159,8 @@ def exposures(strategy, date, kinds=None, fund_currency=None, currencies=None, f
         cash = float(nav) - table['market_value'].sum()
         table.loc[BASE_CASH] = ['cash', cash, cash, BASE_CASH, None, False, np.nan, np.nan]
     for name, amount in (financing if financing is not None else pd.Series(dtype=float)).items():
+        if name in table.index:
+            raise ValueError('The financing {} has the name of a position'.format(name))
         table.loc[name] = ['financing', 0.0, abs(float(amount)), name, None, False, np.nan, np.nan]
     return table
 
