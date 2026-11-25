@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from fundshadow.leverage import BASE_CASH
-from fundshadow.stress import FundState, Scenario, historical_shocks, run_stress
+from fundshadow.stress import FundState, FundTools, Scenario, historical_shocks, run_stress
 from fundshadow.target_funds import FundTerms
 
 T = pd.Timestamp
@@ -90,3 +90,38 @@ def test_several_scenarios_and_gates():
 def test_historical_shocks():
     prices = pd.DataFrame({'A': [100.0, 90.0, 70.0, 80.0]}, index=pd.bdate_range('2020-02-20', periods=4))
     assert historical_shocks(prices, '2020-02-20', '2020-02-24')['A'] == pytest.approx(-0.3)
+
+
+def test_swing_pricing():
+    """A swing of 2% above 10% of redemptions: the redeeming investors are paid 98% of the NAV."""
+    swung = state()
+    swung.tools = FundTools(swing_factor=0.02, swing_threshold=0.1)
+    summary = run_stress(swung, crash()).summary
+    assert summary['cash_due'] == pytest.approx(7520.0 * 0.98)
+    assert summary['swing_benefit'] == pytest.approx(7520.0 * 0.02)
+    small = run_stress(swung, Scenario('small', classes={'equity': -0.2}, shocks={'F': -0.05}, fx={'USD': -0.1},
+                                       redemption=0.05)).summary
+    assert small['swing_benefit'] == 0.0  # below the threshold
+
+
+def test_in_kind():
+    """40% of the redemptions paid with a slice of A, U and F: 3,008 of 9,940, so 30% of each."""
+    in_kind = state()
+    in_kind.tools = FundTools(in_kind=0.4)
+    result = run_stress(in_kind, crash())
+    part = 3008.0 / (4800.0 + 3240.0 + 1900.0)
+    assert result.summary['in_kind'] == pytest.approx(3008.0) and result.summary['cash_due'] == pytest.approx(4512.0)
+    # A, 418 shares left, still sells 100 a day; U and F are smaller by the slice
+    assert result.summary['available'] == pytest.approx(4700 + 400 + 2400 + (3240 + 1900) * (1 - part))
+
+
+def test_gate():
+    """A gate of 20% of the NAV per dealing date: 3,008 paid on Wednesday 11, Thursday 12, and 1,504 on Friday 13."""
+    result = run_stress(state(), Scenario('crash and gate', shocks={'F': -0.05}, classes={'equity': -0.2},
+                                          fx={'USD': -0.1}, volume=0.5, redemption=0.5, tools={'gate': 0.2}))
+    summary = result.summary
+    assert summary['payment_date'] == T('2026-03-11') and summary['last_payment'] == T('2026-03-13')
+    assert summary['deferred'] == pytest.approx(7520.0 - 3008.0)
+    assert result.coverage.at[T('2026-03-12'), 'redemptions'] == pytest.approx(6016.0)
+    # the tightest date is the last one: 14,240 available for 7,520 paid
+    assert summary['coverage'] == pytest.approx(14240.0 / 7520.0)

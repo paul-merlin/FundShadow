@@ -316,8 +316,12 @@ the target funds or change their terms (a gate, a suspension). `run_stress` appl
 * the cash available to pay the redemptions, date by date: the cash of the fund and of the stops executed, the
   variation margin of the derivatives (the next business day), the currency balances, the listed assets sold at a
   share of their stressed volume, the target funds at their terms, the end of the financing contracts;
-* the coverage of the redemptions at their payment date: the cash available over the amount, the shortfall, the
-  first date the cash covers them, and the largest redemption the fund can pay then;
+* the tools of the fund (`FundTools`), which a scenario can change: swing pricing (the redeeming investors paid at
+  a NAV lowered by the swing factor above a threshold of redemptions, the difference staying in the fund),
+  redemptions in kind (a share paid with a slice of the securities and target funds), a gate (at most a fraction of
+  the NAV paid per dealing date, the rest carried to the next business days);
+* the coverage of the redemptions at each payment date: the cash available over the cash paid so far, the
+  shortfall, the first date the cash covers them, and the largest redemption the fund can pay at the first date;
 * the leverage after the shock.
 
 `historical_shocks` gives the shocks of a past period from the prices (March 2020, for instance).
@@ -387,7 +391,8 @@ the target funds or change their terms (a gate, a suspension). `run_stress` appl
 * The derivatives pay their PnL as variation margin the next business day; a rise of the initial margins, the calls
   of collateral under OTC agreements, the haircuts of the financing contracts are not stressed. The exposures of the
   options move with their underlying, their delta unchanged.
-* The fund's own tools (swing pricing, its own gate, redemptions in kind) are not applied to the redemptions.
+* The swing factor is given, not computed from the costs of the sales; the slice paid in kind is taken at once,
+  for all the dealing dates; the gate is a fraction of the NAV after the shock, held constant.
 
 **Custody and orders**
 * Custody: a split between the trade and its settlement is not applied to the quantity still pending; the
