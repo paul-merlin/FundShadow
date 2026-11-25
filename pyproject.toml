@@ -12,6 +12,20 @@ authors = [{ name = "Paul Merlin" }]
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 dependencies = ["numpy>=1.24", "pandas>=2.0"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Intended Audience :: Science/Research",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+
+[project.urls]
+Homepage = "https://github.com/paul-merlin/FundShadow"
+Source = "https://github.com/paul-merlin/FundShadow"
+Documentation = "https://fundshadow.readthedocs.io"
+Issues = "https://github.com/paul-merlin/FundShadow/issues"
+Paper = "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7743858"
 
 [project.optional-dependencies]
 pricing = ["QuantLib>=1.32"]

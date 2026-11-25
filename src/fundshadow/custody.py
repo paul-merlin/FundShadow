@@ -139,7 +139,8 @@ class CustodyView:
         frames = [self.pending[self.pending['date'] == date]]
         if self.receivables is not None:
             frames.append(self.receivables[self.receivables['date'] == date])
-        due = pd.concat([frame[['expected', 'currency', 'cash']] for frame in frames])
+        due = pd.concat([frame[['expected', 'currency', 'cash']] for frame in frames if len(frame)] or
+                        [frames[0][['expected', 'currency', 'cash']]])
         return due.groupby(['expected', 'currency'])['cash'].sum().unstack(fill_value=0.0)
 
 
@@ -246,7 +247,8 @@ def custody_view(executions, strategy, fund_currency, as_of=None, history=None, 
         for name in names:
             if name != fund_currency and name in held:
                 book[name] = held[name]
-        unsettled = pd.concat([pending[['date', 'currency', 'cash']], receivables[['date', 'currency', 'cash']]])
+        legs = [frame[['date', 'currency', 'cash']] for frame in (pending, receivables) if len(frame)]
+        unsettled = pd.concat(legs) if legs else pending[['date', 'currency', 'cash']]
         unsettled = unsettled.pivot_table(index='date', columns='currency', values='cash', aggfunc='sum')
         settled_cash = book - unsettled.reindex(index=dates, columns=names).fillna(0.0)
         if flow_cycle:
