@@ -7,7 +7,7 @@ import pandas as pd
 from fundshadow.attribution import holdings
 
 
-def flow_driven_trades(trades, closes, flows, ratios=None, window=pd.Timedelta(hours=12)):
+def flow_driven_trades(trades, closes, flows, ratios=None, window=pd.Timedelta(hours=5)):
     """Flow-driven part of the trades executed shortly before a centralisation.
 
     A trade executed in the window [t - window, t] before a centralisation t (the first one following the trade)
@@ -100,7 +100,7 @@ class FlowSplit:
         return (trades['quantity'] * trades['price']).groupby(trades['centralisation']).sum()
 
 
-def split_flows(strategy, centralisations, window=pd.Timedelta(hours=12)):
+def split_flows(strategy, centralisations, window=pd.Timedelta(hours=5)):
     """Split the investment strategy into a flow-driven and a conviction strategy (Section 3.3).
 
     Each execution of a window is split into its flow-driven part ``theta * q`` and its conviction part, at the same

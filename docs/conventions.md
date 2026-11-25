@@ -23,12 +23,21 @@ same flow split.
 
 **Dates**
 
-* Valuation dates are timestamps at the close.
-* A trade, a flow, a transfer or a charge belongs to the first valuation date at or after its timestamp. With
-  valuation dates at midnight, give the trades of a day at midnight too, or give the valuation dates with the time of
-  the close.
+* Valuation dates are the times at which the fund is valued, normally the close of each day.
+* A trade, a flow, a transfer or a charge is counted at the first valuation date at or after its timestamp.
+* pandas gives a date without a time the time midnight. If the valuation dates have no time, a trade at 14:32 on
+  10 March falls after the valuation of 10 March and is counted on the next valuation date. To avoid this, either
+  remove the time from the trade timestamps (`timestamp.dt.normalize()`), or give the valuation dates the time of
+  the close (for example 17:30).
 * An event (coupon, dividend, margin call) is booked at the close of its date, on the position held before the
   trades of that date.
+* For a corporate action, that date is the **ex-date**, the first day the asset trades without the entitlement; it
+  matches the market. The trades before the ex-date carry the entitlement, those of the ex-date do not (the
+  contractual basis of the European market standards: the record date follows the ex-date by the settlement cycle
+  minus one day, and from the move to T+1 in October 2027 both fall on the same day). The price falls at the
+  opening of the ex-date, and the fund books the dividend receivable on that date.
+* A split takes effect at the opening of its ex-date: the trades of the ex-date are in shares after the split.
+  `attribution.holdings_at` gives the positions at any time, intraday included, on that basis.
 
 **Currencies**
 
@@ -129,20 +138,47 @@ The models run on QuantLib (`pip install fundshadow[pricing]`):
 | Swaps | remaining net coupons, discounted; the floating coupons not fixed yet projected on the projection curve |
 | CDS | ISDA standard model, a flat hazard rate implied from the quoted spread; indices quoted in price (CDX High Yield) valued from their price |
 
+The models can also check the prices supplied: called without them (`swaps.swap_prices`, `credit.cds_prices`,
+`options.option_prices`), they give the model price at every date, to compare with the values of the counterparty
+or the administrator. Bonds are priced from a yield only, not from a curve.
+
 ## 7. Liability side
 
-* **Share classes** (`fund.ShareClass`): currency, management fee, initial price, performance fee (`fees`).
-* **Equalisation** (`equalisation`): with a high-water mark fee and `PerformanceFee(equalisation=True)`,
-  subscriptions pay the NAV before the provision, and `equalise` follows each subscription as a lot, with its credit
-  or its debit. The flows it returns (credits converted into shares, debits paid by redeeming shares) are added to
-  the flows of `run_fund`; they leave the NAV per share unchanged.
-* **Flows**: numbers of shares by class. They are executed at the rebuilt NAV, or at the official NAV when it is
-  given (`flows['nav']`).
-* **Charges observed rather than modelled**: fees actually provisioned, rebates, interest. Pass them with
-  `run_fund(charges=...)`.
-* **The flow split** (`flows.split_flows`) needs the time between the announcement of the flows and the
-  centralisation (`window`, 12 hours by default). Trades in that window may absorb the flows; trades outside it are
-  conviction trades.
+**Share classes**
+
+A share class (`fund.ShareClass`) is defined by its currency, its initial price and its fees: a management fee
+and, optionally, a performance fee.
+
+**Fees**
+
+The fees computed by the toolbox:
+
+* the **management fee**, an annual rate charged on the assets of the class, compounded over the calendar days
+  between two valuation dates;
+* the **performance fee** (`fees.PerformanceFee`), provisioned at each valuation date and crystallised at the end of
+  the financial year, following the AFG-AFTI guide. Three methods: `'indexed'` (fictitious fund, the method the
+  guide recommends), `'reference_nav'` (NAV of reference) and `'hwm'` (high-water mark). The reference can be an
+  index, a hurdle rate, or both. Options: catch-up of past underperformance over five years, fee only when the
+  return of the year is positive, cap, and redemptions counted gross or net;
+* **equalisation** (`equalisation`), for the method `'hwm'` with `PerformanceFee(equalisation=True)`: subscriptions
+  pay the NAV before the provision, and `equalise` follows each subscription as a lot, with its credit or its debit.
+  The flows it returns (credits converted into shares, debits paid by redeeming shares) are added to the flows of
+  `run_fund`; they leave the NAV per share unchanged.
+
+Charges that are not modelled (custody, administration, audit, rebates, interest, or fees actually provisioned when
+they differ from the model) are entered by hand with `run_fund(charges=...)`, by date and share class.
+
+**Flows**
+
+Flows are numbers of shares by class. They are executed at the rebuilt NAV, or at the official NAV when it is given
+(`flows['nav']`).
+
+**Flow split: conviction versus flow-driven trades**
+
+`flows.split_flows` splits the strategy into the trades decided by the manager (conviction) and the trades that
+invest subscriptions or pay redemptions (flow-driven). It needs the time between the announcement of the flows and
+the centralisation (`window`, 5 hours by default). Trades in that window may absorb the flows; trades outside it
+are conviction trades.
 
 ## 8. Known limits
 
@@ -161,3 +197,36 @@ The models run on QuantLib (`pip install fundshadow[pricing]`):
 * CDS: a single spread per date (no spread curve); the accrued premium at default is paid at the settlement, not at
   the next coupon date; no tranches and no index options.
 * The ISDA model of the CDS uses the discount curve supplied, not the ISDA standard curve.
+
+**Corporate actions and cash**
+* The cash of a dividend or a coupon is received at the ex-date, not at the payment date: there is no receivable.
+  The PnL is the same, but the cash is available one or two weeks too early, and the exchange PnL between the
+  ex-date and the payment of a dividend in a foreign currency is borne by the currency balance instead of the
+  receivable.
+* In the United States, the ex-date of a distribution of 25% or more of the value of the security (a split, for
+  instance) is the business day after the payment date (FINRA Rule 11140): the custodian shows the new shares a
+  day or two before the price falls. The positions of the toolbox then differ from the custody statements over those
+  days; the valuation is right.
+* Trades move the cash at their trade date, not at their settlement date: the toolbox values the fund (trade-date
+  accounting, as the NAV), it does not project the cash.
+
+## 9. Possible improvements
+
+* **Opening from an inventory**: start the fund from its last audited inventory (the end of the financial year,
+  when the performance fee is crystallised) instead of its launch, so that only the data since that date are
+  needed. The positions are bought at their inventory price (no execution PnL), the classes start at their number
+  of shares and NAV, and the performance fee takes its state (high-water mark and its date, underperformances to
+  catch up). The reverse function gives the inventory computed by the toolbox at a date, to reconcile it with the
+  audited one; restarting from it must give the same results as the full history.
+* **Dates of a corporate action**: add the record date and the payment date to the description of a corporate
+  action, so that the cash of a distribution is a receivable from the ex-date to the payment date.
+* **Custody view**: the toolbox gives the view of the fund administrator, by trade date, which values the fund. The
+  view of the custodian would follow the same executions by settlement date: the expected settlement date
+  (settlement cycles by market and instrument: T+1 in the United States, T+2 in Europe until October 2027, bonds, FX
+  spot, subscriptions and redemptions of target funds; payment dates of the corporate actions) and the actual one,
+  from the custody statements. The gap between the two views is the trades not settled yet, by counterparty. It
+  gives:
+  * the settled cash and securities of each account, and the cash expected at each date (liquidity);
+  * the late deliveries (failed settlements), and their cost under the settlement discipline of CSDR;
+  * the settlement risk: for a delivery versus payment (DVP), the cost of replacing a failed trade at the current
+    price; for a free delivery or a payment without delivery (FX outside CLS, some target funds), the whole amount.

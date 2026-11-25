@@ -8,11 +8,13 @@ paper. `examples/walkthrough.py` runs every step below, in this order, on an inv
 
 | Paper | Code |
 |---|---|
-| Executions `(q, p)` at net prices, costs included; foreign currency balances as assets | `portfolio.build_strategy`, which returns a `Strategy` (`trades`, `closes`, `ratios`) |
+| Executions `(q, p)` at net prices, costs included | `portfolio.build_strategy`, which returns a `Strategy` (`trades`, `closes`, `ratios`) |
+| Foreign currencies are assets: a position in a currency, priced at its exchange rate | the purchase or sale of a security settled in a foreign currency moves that position automatically (a trade of the currency at the close rate, column `fx_leg`); spot FX trades are entered as executions of the currency (`asset='USD'`, `price` = the rate in the fund currency) |
 | Valuation periods `I_j = (t_{j-1}, t_j]`: an execution belongs to the first valuation date at or after it | every module; `fund.valuation_dates` for weekly or monthly valuations |
-| Position `ω_{i,j}` (Eq. 1) | `attribution.holdings` |
+| Position `ω_{i,j}` of asset `i` at the close of valuation date `t_j` (Eq. 1) | `attribution.holdings`: one row per valuation date `j`, one column per asset `i`, after the trades of the date, in current units (adjusted for splits) |
+| Position at any time `u`, intraday included (footnote of Eq. 1) | `attribution.holdings_at(trades, closes, timestamps, ratios)` |
 | Value `V_j(S)` (Eq. 2) and PnL `PnL_{a,b}(S)` (Eq. 3) | `attribution.decompose(...).total['pnl_total']`, `decompose_timeseries` by period |
-| Cash in the fund currency: the numeraire, without interest | built in: it is not a column of `closes`; other cash accounts are assets (`cash`, see [conventions](conventions.md)) |
+| Cash in the fund currency: the unit of account (numeraire); it earns no interest | Nothing to enter: the fund currency has no price and no position. Purchases are paid from it and sales paid into it. Cash that earns interest, or is held at a broker or a clearing house, is a cash account (`cash.CashAccount`): an asset whose price is an index that accrues its interest (see [conventions](conventions.md), section 3) |
 | Ownership `o_{c,j}` (Eq. 4), NAV (Eq. 5), centralisation (Eq. 6) | `fund.run_fund`, which returns a `FundHistory`: columns `ownership`, `nav`, `shares`, `value` |
 | Provisions `τ_{c,j}`: management fees, class-specific PnL | `ShareClass(fee=...)`; `run_fund(charges=...)` for charges observed; `run_fund(overlays=...)` for a currency hedge borne by one class |
 | Performance fee of the fund of funds (Section 4.2), provisioned with the gain of the fund over 2019 | an observed charge, `run_fund(charges=...)`; `fees.PerformanceFee`, through `ShareClass(performance_fee=...)`, models a performance fee from its rules instead |

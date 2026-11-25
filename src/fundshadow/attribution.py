@@ -247,6 +247,33 @@ def holdings(trades, closes, ratios=None):
                         columns=data['assets'])
 
 
+def holdings_at(trades, closes, timestamps, ratios=None):
+    """Positions at any times, intraday included: the sum of the quantities traded up to each time (footnote of
+    Eq. 1 of the paper), in current units.
+
+    A time ``u`` of the valuation period ``(t_{j-1}, t_j]`` gets the position at the close of ``t_{j-1}``, rescaled
+    by the corporate actions of ``t_j`` (a split takes effect at the opening of its ex-date), plus the trades of the
+    period up to ``u`` included. At a valuation date, it is the position of :func:`holdings`.
+
+    :param timestamps: a time or a list of times, none after the last valuation date
+    :return: one row per time and one column per asset
+    :rtype: pandas.DataFrame
+    """
+    data = _prepare(trades, closes, ratios)
+    single = isinstance(timestamps, (str, pd.Timestamp)) or np.isscalar(timestamps)
+    times = pd.DatetimeIndex(pd.to_datetime([timestamps] if single else list(timestamps)))
+    periods = data['dates'].searchsorted(times, side='left')
+    if (periods == len(data['dates'])).any():
+        raise ValueError('Some times are after the last valuation date')
+    traded = pd.to_datetime(trades.loc[trades['quantity'] != 0, 'timestamp']).to_numpy()
+    positions = np.zeros((len(times), len(data['assets'])))
+    for row, (period, time) in enumerate(zip(periods, times.to_numpy())):
+        done = (data['j'] < period) | ((data['j'] == period) & (traded <= time))
+        np.add.at(positions[row], data['k'][done], data['q'][done])
+        positions[row] *= data['cumulative_ratio'][period]
+    return pd.DataFrame(positions, index=times, columns=data['assets'])
+
+
 def timing_test(trades, closes, ratios=None, start=None, end=None, weights='busdays', nb_draw=2000, seed=0):
     """Significance of the timing PnL against random timing.
 

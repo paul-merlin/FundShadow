@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from fundshadow import COMPONENTS, aggregate, decompose, decompose_timeseries, holdings
+from fundshadow import COMPONENTS, aggregate, decompose, decompose_timeseries, holdings, holdings_at
 
 ADDITIVE_OVER_PERIODS = ['pnl_total', 'pnl_execution', 'pnl_holding']
 
@@ -91,3 +91,27 @@ def test_aggregate_by_group():
     groups = aggregate(result, {'A0': 'x', 'A1': 'x', 'A2': 'y'})
     assert set(groups.index) == {'x', 'y', 'Unclassified'}
     np.testing.assert_allclose(groups.sum()[COMPONENTS], result.total[COMPONENTS], rtol=1e-12, atol=1e-8)
+
+
+def test_holdings_at_valuation_dates_are_the_holdings():
+    trades, closes, ratios = random_strategy(seed=3)
+    at = holdings_at(trades, closes, closes.index, ratios)
+    assert np.allclose(at.to_numpy(), holdings(trades, closes, ratios).to_numpy())
+
+
+def test_intraday_holdings_with_a_split():
+    """100 bought on day 1; a two-for-one split on day 2, before which the 100 shares become 200; 10 bought at 9:00
+    and 50 sold at 15:00 on day 2, in shares after the split."""
+    dates = pd.bdate_range('2023-03-06', periods=3) + pd.Timedelta(hours=17, minutes=30)
+    closes = pd.DataFrame({'A': [100.0, 50.0, 51.0]}, index=dates)
+    ratios = pd.DataFrame({'A': [1.0, 2.0, 1.0]}, index=dates)
+    day = dates.normalize()
+    trades = pd.DataFrame({'timestamp': [day[0] + pd.Timedelta(hours=10), day[1] + pd.Timedelta(hours=9),
+                                         day[1] + pd.Timedelta(hours=15)],
+                           'asset': 'A', 'quantity': [100.0, 10.0, -50.0], 'price': [100.0, 50.0, 50.0]})
+    times = [day[0] + pd.Timedelta(hours=9), day[1] + pd.Timedelta(hours=8), day[1] + pd.Timedelta(hours=9),
+             day[1] + pd.Timedelta(hours=12), dates[1]]
+    assert holdings_at(trades, closes, times, ratios)['A'].tolist() == pytest.approx([0.0, 200.0, 210.0, 210.0, 160.0])
+    assert holdings_at(trades, closes, dates[0], ratios)['A'].iloc[0] == pytest.approx(100.0)
+    with pytest.raises(ValueError, match='after the last'):
+        holdings_at(trades, closes, dates[-1] + pd.Timedelta(hours=1), ratios)
