@@ -268,7 +268,39 @@ definition for every fund matters more than its precision: it makes the results 
 more than 365 days); `combine` adds the cash paid back by the target funds. `observed_participation` measures, from
 the executions of the fund, the share of the volume it actually took, to calibrate the participation.
 
-## 10. Known limits
+## 10. Leverage
+
+The leverage is the exposure of the fund divided by its NAV (`leverage`). The exposure of a position is its
+equivalent position in the underlying (Delegated Regulation 231/2013, Annex II), in the fund currency. Most of it
+is already the value of the position in the toolbox, which holds the derivatives at their notional (section 3):
+the value of a future is its notional; a swap and a CDS are held at their notional; a forward is two legs, of which
+the leg in a foreign currency is the exposure. The options are converted with their delta
+(`options.delta_exposure`), supplied to `exposures`.
+
+A swap counts positive when the fund receives the fixed rate (`swap_signs`); a CDS sold, for the higher of its
+notional and the market value of its reference asset (`reference_values`); the reinvestment of cash collateral and
+the reuse of collateral under repurchase agreements and securities lending count when they are not among the
+positions (`financing`, Annex I).
+
+* **Gross** (AIFMD, Article 7): the absolute exposures added up, the cash in the fund currency excluded.
+* **Commitment** (AIFMD, Article 8): the exposures netted by underlying and by hedging set, then added up in
+  absolute value. The hedging sets are designated by the manager (`hedge`): a future on an index against the basket
+  of its shares, for instance. The cash in the fund currency is counted, the text not excluding it, when positive:
+  an overdraft is a borrowing already reinvested in the positions.
+* **UCITS commitment** (CESR/10-788): the derivatives only, after netting and hedging, plus the reinvestment of
+  collateral, at most 100% of the NAV.
+
+The interest rate derivatives outside the hedging sets can be netted by duration (`target_duration`, Annex III):
+converted into bonds of the target duration of the fund, allocated by maturity to the buckets 0-2, 2-7, 7-15 and
+over 15 years, netted fully within a bucket, and between buckets with the amount netted counting for 40%, 75% or
+100% as the buckets are adjoining, one apart or the most remote.
+
+The hedging sets and the exemptions are claimed by the manager. `check_hedges` tests what the data can test of the
+criteria of a hedge: the same asset class, a reduction of the risk, and in the worst days of the hedged positions
+(the positions of the date applied to the past price changes). `check_exemptions` checks that the derivatives
+exempted as combined with cash are covered by cash.
+
+## 11. Known limits
 
 **Liability side**
 * Equalisation: whole lots only (a partial redemption of a lot is not followed), and the credits are
@@ -318,6 +350,13 @@ the executions of the fund, the share of the volume it actually took, to calibra
 * Bonds, derivatives and assets without a volume are left out; the cash freed is dated at the sale, not at its
   settlement.
 
+**Leverage**
+* The reinvestment of collateral outside the positions is supplied as an amount (`financing`), not derived from
+  the contracts of repurchase and lending.
+* The hedges: the criteria (a), no aim of return, and (c), the specific risks offset too (not a share hedged by a
+  derivative on another share), are left to judgement; the exemptions of Article 8(4) (a swap of the performance of
+  assets held) are not checked.
+
 **Custody and orders**
 * Custody: a split between the trade and its settlement is not applied to the quantity still pending; the
   settlement cycles are by market, to be overridden by asset for bonds, funds and other instruments; the shares
@@ -327,7 +366,7 @@ the executions of the fund, the share of the volume it actually took, to calibra
 * Orders: one price shock per asset, without market impact or partial executions; a stop executes on the path from
   the price before the shock to the shocked price, either gradual or a gap.
 
-## 11. Possible improvements
+## 12. Possible improvements
 
 * **Custody view**: the penalties of the failed settlements under the settlement discipline of CSDR (daily rates
   by type of asset); market claims.

@@ -40,6 +40,7 @@ Custody and orders
    orders
    target_funds
    liquidity
+   leverage
 
 Instruments
 -----------

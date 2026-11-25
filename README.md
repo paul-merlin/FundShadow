@@ -69,6 +69,10 @@ progress.
 * `liquidity`: days to sell each position at a participation in its average daily volume, stressed or not, the
   cash freed day by day (each position at its own pace, or pro rata), the buckets of days of the AIFMD reporting,
   and the participation the fund actually took, from its executions.
+* `leverage`: the exposure of each position as the rules convert it (notional of futures, swaps and CDS, foreign
+  leg of FX forwards, delta of options), and the leverage by the gross and commitment methods of the AIFMD and the
+  commitment approach of the UCITS rules, with netting, hedging sets, duration netting and the reinvestment of
+  collateral; tests of the hedges claimed (same asset class, reduction of risk, in stress) and of the exemptions.
 * `orders`: the orders placed and not executed yet (stop, limit, stop-limit, market), where they rest (order book
   of the exchange, broker, not sent), and a price shock with the orders it triggers, gradual or in a gap.
 * `share`: the share-portfolio, which carries any attribution of the fund over to the return of one share, without
