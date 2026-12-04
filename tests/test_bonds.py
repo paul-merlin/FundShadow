@@ -72,7 +72,7 @@ def test_coupon_drops_the_dirty_price_on_its_ex_date():
     before, after = prices.at[pd.Timestamp('2022-03-10'), 'BOND'], prices.at[pd.Timestamp('2022-03-11'), 'BOND']
     # the day before, settled on Monday 14 March: 359 days accrued; on the ex-date, settled on 15 March: none
     assert before - after == pytest.approx(0.04 * 359 / 360, abs=1e-12)
-    assert first['ratio'] == pytest.approx(1 + 0.04 / after)
+    assert (first['shares'], first['dividend']) == (1.0, pytest.approx(0.04))
 
 
 def test_accrual_at_the_valuation_date():

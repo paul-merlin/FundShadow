@@ -28,12 +28,23 @@ Inputs
     ``settlement_currency`` (the local currency by default) and ``fx`` (price of one unit of the local currency in
     the settlement currency at execution, 1 by default).
 ``corporate``
-    DataFrame of corporate actions with columns ``date``, ``asset``, ``ratio`` (close before / close after the
-    ex-date) and optionally ``obtained`` (shares held after the event per share held before, 1 by default:
-    ``ratio`` for a split), ``cash`` (``1 + cash distributed / close after``, 1 by default), ``spinoff_asset`` and
-    ``spinoff_obtained`` (shares of the spun-off asset received per share held). See :func:`corporate_trades`.
-    Optionally ``payment_date``: the date the cash is paid. From the ex-date to the payment date, the cash is a
-    receivable: in the NAV, but not in the account at the custodian (:attr:`Strategy.payments`).
+    DataFrame of corporate actions, given by what the holder receives per share held, as the issuer announces it:
+    ``date`` (the ex-date), ``asset`` and optionally
+
+    * ``shares``: shares held after the event per share held before (1 by default): 2 for a 2-for-1 split, 0.1 for
+      a 1-for-10 reverse split, 1.1 for one free share for ten, 0 for a redemption;
+    * ``dividend``: gross cash distributed per share held, in the local currency of the asset (0 by default);
+    * ``withheld``: the part of the dividend not received, taxes or fees, per share held (0 by default);
+    * ``paid``: cash paid per share held, for a rights issue (0 by default): 0.25 times the subscription price for
+      one new share for four, with ``shares = 1.25``;
+    * ``spinoff_asset`` and ``spinoff_shares``: shares of the spun-off asset received per share held;
+    * ``ratio``: the close before the event over the close after it. It is derived from the other columns and the
+      close of the ex-date ``P``, ``shares + (dividend - paid + spinoff_shares * P_spinoff) / P``; give it only to
+      impose another value, for instance for a spin-off whose new asset has no price at its ex-date;
+    * ``payment_date``: the date the cash is paid. From the ex-date to the payment date, the cash is a receivable: in
+      the NAV, but not in the account at the custodian (:attr:`Strategy.payments`).
+
+    See :func:`corporate_trades` for the fictitious trades they become.
 """
 from dataclasses import dataclass
 
@@ -55,11 +66,16 @@ class Strategy:
     ``payments`` lists the cash of the corporate actions given with a payment date after their ex-date, one row by
     event and currency: ``date`` (ex-date, as booked), ``payment_date``, ``asset``, ``currency`` and ``cash`` (amount
     in that currency, positive when received). None when no payment date is given.
+
+    ``corporate`` holds the corporate actions processed, with the ``ratio``, ``obtained`` and ``cash`` of
+    :func:`corporate_trades` and, in ``source``, the index of the row given to :func:`build_strategy`. None without
+    corporate actions.
     """
     trades: pd.DataFrame
     closes: pd.DataFrame
     ratios: pd.DataFrame
     payments: pd.DataFrame = None
+    corporate: pd.DataFrame = None
 
     @property
     def dates(self):
@@ -146,14 +162,23 @@ def execution_trades(executions, closes, fx_rate, currencies, fund_currency):
     return _with_legs(trades_lc, closes, fx_rate, fund_currency, corporate=False, ids=np.arange(len(trades_lc)))
 
 
+CORPORATE_DEFAULTS = {'shares': 1.0, 'dividend': 0.0, 'withheld': 0.0, 'paid': 0.0, 'spinoff_shares': 0.0}
+LEGACY_CORPORATE = ['obtained', 'cash', 'spinoff_obtained']
+
+
 def _corporate_frame(corporate):
+    legacy = [column for column in LEGACY_CORPORATE if column in corporate]
+    if legacy:
+        raise ValueError('Corporate actions are given by what the holder receives per share held: shares, dividend, '
+                         'withheld, paid, spinoff_shares (columns {} are no longer used)'.format(legacy))
     corporate = corporate.copy()
-    for column, default in [('obtained', 1.0), ('cash', 1.0), ('spinoff_asset', None), ('spinoff_obtained', 0.0)]:
+    for column, default in CORPORATE_DEFAULTS.items():
+        corporate[column] = corporate[column].astype(float).fillna(default) if column in corporate else default
+    for column in ('spinoff_asset', 'ratio'):
         if column not in corporate:
-            corporate[column] = default
-    corporate['obtained'] = corporate['obtained'].fillna(1.0)
-    corporate['cash'] = corporate['cash'].fillna(1.0)
-    corporate['spinoff_obtained'] = corporate['spinoff_obtained'].fillna(0.0)
+            corporate[column] = np.nan
+    corporate['source'] = corporate.index
+    corporate = corporate.reset_index(drop=True)
     corporate['date'] = pd.to_datetime(corporate['date'])
     corporate['payment_date'] = (pd.to_datetime(corporate['payment_date']).dt.normalize()
                                  if 'payment_date' in corporate else pd.NaT)
@@ -161,11 +186,45 @@ def _corporate_frame(corporate):
     return corporate
 
 
+def _corporate_ratios(corporate, local, fx_daily, currencies, fund_currency, traded_assets):
+    """The ``ratio``, ``obtained``, ``cash`` and ``spinoff_obtained`` of :func:`corporate_trades`, from what the
+    holder receives and the close of the ex-date ``P`` in local currency: ``ratio = shares + (dividend - paid +
+    spinoff_shares * P_spinoff) / P`` unless given, ``cash = 1 + (dividend - withheld - paid) / P``."""
+    def rate(day, asset):
+        return fx_daily.at[day, currencies.get(asset, fund_currency)]
+
+    close = np.array([local.at[day, asset] for day, asset in zip(corporate['date'], corporate['asset'])], float)
+    spinoff = np.zeros(len(corporate))
+    for k, event in enumerate(corporate.itertuples()):
+        if isinstance(event.spinoff_asset, str) and event.spinoff_shares > 0:
+            new = event.spinoff_asset
+            price = local.at[event.date, new] if new in local else np.nan
+            spinoff[k] = event.spinoff_shares * price * rate(event.date, new) / rate(event.date, event.asset)
+    cash = (corporate['dividend'] - corporate['withheld'] - corporate['paid']).to_numpy()
+    value = (corporate['dividend'] - corporate['paid']).to_numpy() + spinoff
+    given = corporate['ratio'].notna().to_numpy()
+    missing = (~given & np.isnan(value)) | (((~given & (value != 0)) | (cash != 0)) & ~(close > 0))
+    held = corporate['asset'].isin(traded_assets).to_numpy()
+    if (missing & held).any():
+        rows = corporate[missing & held]
+        raise ValueError('No close price at the ex-date to value the corporate actions of {}: give the price, or the '
+                         'ratio'.format(sorted(set(rows['asset']) | set(rows['spinoff_asset'].dropna()))))
+    corporate, close, cash, value, given = (corporate[~missing].reset_index(drop=True), close[~missing],
+                                            cash[~missing], value[~missing], given[~missing])  # never held
+    with np.errstate(divide='ignore', invalid='ignore'):
+        derived = corporate['shares'].to_numpy() + np.where(value != 0, value / close, 0.0)
+        cash_ratio = 1.0 + np.where(cash != 0, cash / close, 0.0)
+    return corporate.assign(ratio=np.where(given, corporate['ratio'], derived), obtained=corporate['shares'],
+                            cash=cash_ratio, spinoff_obtained=corporate['spinoff_shares'])
+
+
 def corporate_trades(position, event, close_lc, spinoff_close_lc):
     """Fictitious trades of a corporate action at the close of its ex-date, in the local currency.
 
-    The position ``position`` carried from the previous close is rescaled by ``ratio`` (the close before divided by
-    the close after). The shareholder then holds ``obtained`` shares per share held before and receives
+    ``event`` holds the internal description of the event, derived by :func:`build_strategy` from what the holder
+    receives: ``ratio``, ``obtained`` (the ``shares`` given), ``cash`` (``1 + (dividend - withheld - paid) / close``),
+    ``spinoff_asset`` and ``spinoff_obtained`` (the ``spinoff_shares`` given). The position ``position`` carried
+    from the previous close is rescaled by ``ratio`` (the close before divided by the close after). The shareholder then holds ``obtained`` shares per share held before and receives
     ``position * (cash - 1) * close`` in cash. The difference between ``ratio`` and ``obtained`` is a fictitious
     trade of ``position * (obtained - ratio)`` shares, priced so that it delivers the cash:
 
@@ -189,6 +248,9 @@ def corporate_trades(position, event, close_lc, spinoff_close_lc):
     if quantity != 0:
         # cash received is -quantity * price
         trades.append((event.asset, quantity, -cash_flow / quantity))
+    elif cash_flow != 0:
+        raise ValueError('The corporate action of {} distributes cash but its ratio equals its shares: the ratio given '
+                         'leaves out the cash'.format(event.asset))
     if spinoff:
         spun = position * event.spinoff_obtained
         trades.append((event.spinoff_asset, spun, position * (event.ratio - event.cash) * close_lc / spun))
@@ -277,14 +339,15 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
         raise ValueError('Corporate actions on assets without prices: {}'.format(
             sorted(unknown & set(trades['asset']))))
     corporate = corporate[~corporate['asset'].isin(unknown)]  # never held
-    for row in corporate.itertuples():
-        ratios.iat[row.j, ratios.columns.get_loc(row.asset)] *= row.ratio
 
     # prices and exchange rates at the ex-dates, which may fall between two valuation dates
     days = dates.union(pd.DatetimeIndex(corporate['date']).unique())
     local = prices.reindex(prices.index.union(days)).ffill()
     fx_daily = fx.reindex(fx.index.union(days)).ffill()
     fx_daily = fx_daily.div(fx_daily[fund_currency], axis=0)
+    corporate = _corporate_ratios(corporate, local, fx_daily, currencies, fund_currency, set(trades['asset']))
+    for row in corporate.itertuples():
+        ratios.iat[row.j, ratios.columns.get_loc(row.asset)] *= row.ratio
 
     # positions are carried date by date: corporate trades of a date depend on the trades before it
     events = {j: list(group.sort_values('date', kind='stable').itertuples()) for j, group in corporate.groupby('j')}
@@ -374,7 +437,9 @@ def build_strategy(executions, prices, fx, currencies, fund_currency, dates, cor
             added.append(conversions)
         trades = pd.concat([trades] + added, ignore_index=True)
     trades = trades.sort_values('timestamp', kind='stable').reset_index(drop=True)
-    return Strategy(trades[TRADE_COLUMNS], closes, ratios, payments)
+    processed = corporate[['source', 'date', 'asset', 'ratio', 'obtained', 'cash', 'spinoff_asset',
+                           'spinoff_obtained']].reset_index(drop=True)
+    return Strategy(trades[TRADE_COLUMNS], closes, ratios, payments, processed)
 
 
 def _payments(frame, event_asset, fx_rate, fund_currency):

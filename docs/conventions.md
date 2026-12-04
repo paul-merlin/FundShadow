@@ -74,22 +74,32 @@ maturity, which leaves only `V` in the PnL.
 
 ## 4. Events: one mechanism for dividends, coupons, defaults
 
-Every event is a corporate action (`portfolio.corporate_trades`, Appendix B of the paper). It has three numbers,
-per unit held:
+Every event is a corporate action (`portfolio.corporate_trades`, Appendix B of the paper). It is given by what
+the holder receives per unit held at the ex-date, in the currency of the asset:
 
-* `ratio`: close before the event / close after it;
-* `obtained`: units held after the event per unit held before (1 by default);
-* `cash`: `1 + cash distributed / close after` (1 by default).
+* `shares`: units held after the event (1 by default, 0 when the position ends);
+* `dividend`: gross cash distributed (0 by default);
+* `withheld`: part of the dividend kept as tax (0 by default);
+* `paid`: cash paid by the holder, the subscription price of a rights issue (0 by default);
+* `spinoff_asset`, `spinoff_shares`: units of another asset received.
+
+`build_strategy` derives the ratio of the paper, close before / close after, from these amounts and the close `P`
+of the ex-date: `ratio = shares + (dividend - paid + spinoff_shares × P_spinoff) / P`, the spin-off converted into
+the currency of the asset. The cash received is `dividend - withheld - paid`, so the tax withheld is a loss of the
+holder at the ex-date. An optional `ratio` column replaces the derived value, for an event the prices do not
+explain alone; a ratio equal to `shares` with cash distributed is refused, as it would drop the cash.
 
 The engine turns the event into fictitious trades at the close, so that the PnL formulas hold unchanged. The
 instruments use this one mechanism:
 
-| Event | `ratio` | `obtained` | `cash` |
+| Event | `shares` | `dividend` | other |
 |---|---|---|---|
-| Split 2-for-1 | 2 | 2 | 1 |
-| Cash dividend, coupon, premium, net swap coupon | `1 + d / P` | 1 | `1 + d / P` |
-| Redemption of a bond, swap or CDS at maturity; settlement of a single-name CDS after a credit event | 1 | 0 | 2 (the position is sold at the close) |
-| Default of one name of a CDS index (`m` names left) | `obtained + cash - 1` | `1 - 1/m` | `1 + (1/m) × settlement price / P` |
+| Split 2-for-1 | 2 | 0 | |
+| Cash dividend, coupon, premium, net swap coupon | 1 | `d` | `withheld` for the tax |
+| Spin-off of 1 new share for 2 | 1 | 0 | `spinoff_asset`, `spinoff_shares = 0.5` |
+| Rights issue, 1 new share for 4 at `K` | 1.25 | 0 | `paid = 0.25 K` |
+| Redemption of a bond, swap or CDS at maturity; settlement of a single-name CDS after a credit event | 0 | the redemption value | |
+| Default of one name of a CDS index (`m` names left) | `1 - 1/m` | `(1/m) × settlement price` | |
 
 ## 5. Instruments
 

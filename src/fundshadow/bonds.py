@@ -498,11 +498,10 @@ def bond_events(bonds, dates, dirty):
             close = dirty[bond.asset].iat[j]
             if k == len(flows) - 1:
                 # the position is sold at its redemption value, the close of that date
-                rows.append({'date': dates[j], 'asset': bond.asset, 'ratio': 1.0, 'obtained': 0.0, 'cash': 2.0})
+                rows.append({'date': dates[j], 'asset': bond.asset, 'shares': 0.0, 'dividend': close})
             else:
-                ratio = 1.0 + amount / 100.0 / close
-                rows.append({'date': dates[j], 'asset': bond.asset, 'ratio': ratio, 'obtained': 1.0, 'cash': ratio})
-    return pd.DataFrame(rows, columns=['date', 'asset', 'ratio', 'obtained', 'cash'])
+                rows.append({'date': dates[j], 'asset': bond.asset, 'shares': 1.0, 'dividend': amount / 100.0})
+    return pd.DataFrame(rows, columns=['date', 'asset', 'shares', 'dividend'])
 
 
 def bond_executions(bonds, executions):

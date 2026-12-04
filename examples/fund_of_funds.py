@@ -48,9 +48,8 @@ def market(rng):
     for day in ('2022-06-15', '2022-12-14', '2023-06-14', '2023-12-13'):
         date = DATES[DATES.searchsorted(pd.Timestamp(day))]
         dividend = 0.008 * prices.at[date, 'ETF-WORLD']
-        ratio = 1.0 + dividend / (prices.at[date, 'ETF-WORLD'] - dividend)
-        prices.loc[date:, 'ETF-WORLD'] /= ratio
-        events.append({'date': date, 'asset': 'ETF-WORLD', 'ratio': ratio, 'obtained': 1.0, 'cash': ratio})
+        prices.loc[date:, 'ETF-WORLD'] *= 1.0 - dividend / prices.at[date, 'ETF-WORLD']
+        events.append({'date': date, 'asset': 'ETF-WORLD', 'dividend': dividend})
     fx = pd.DataFrame({'EUR': 1.0, 'USD': 0.89 * np.exp(np.cumsum(rng.normal(0.0, 0.005, n)))}, index=DATES)
     return prices, fx, pd.DataFrame(events)
 

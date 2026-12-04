@@ -74,8 +74,8 @@ def test_spinoff_is_cash_neutral_without_cash():
 def test_corporate_actions_rescale_and_pay():
     prices, fx, currencies = market(3)
     execs = executions(3)
-    corporate = pd.DataFrame({'date': [DATES[30], DATES[50]], 'asset': ['UK1', 'EU1'], 'ratio': [1.03, 2.0],
-                              'obtained': [1.0, 2.0], 'cash': [1.03, 1.0]})
+    corporate = pd.DataFrame({'date': [DATES[30], DATES[50]], 'asset': ['UK1', 'EU1'], 'shares': [1.0, 2.0],
+                              'dividend': [0.03 * prices.at[DATES[30], 'UK1'], 0.0]})
     prices.loc[DATES[50]:, 'EU1'] /= 2
     strategy = build_strategy(execs, prices, fx, currencies, 'EUR', DATES, corporate, corporate_cash='local')
     plain = build_strategy(execs, prices, fx, currencies, 'EUR', DATES)
@@ -87,6 +87,38 @@ def test_corporate_actions_rescale_and_pay():
     assert set(dividend['asset']) == {'GBP'}
     received = dividend['quantity'].sum()
     assert received == pytest.approx(without.at[DATES[29], 'UK1'] * 0.03 * prices.at[DATES[30], 'UK1'])
+
+
+def test_corporate_ratio_is_derived_from_what_the_holder_receives():
+    """The ratio follows from the amounts per share held: a dividend net of the tax withheld, a spin-off valued at
+    the close of the new shares. Without cash, a spin-off is cash-neutral."""
+    prices, fx, currencies = market(3)
+    execs = executions(3)
+    p_eu1, p_eu2 = prices.at[DATES[30], 'EU1'], prices.at[DATES[30], 'EU2']
+    corporate = pd.DataFrame({'date': [DATES[30], DATES[40]], 'asset': ['EU1', 'EU2'], 'dividend': [0.0, 2.0],
+                              'withheld': [0.0, 0.5], 'spinoff_asset': ['EU2', None], 'spinoff_shares': [0.5, 0.0]})
+    strategy = build_strategy(execs, prices, fx, currencies, 'EUR', DATES, corporate)
+    events = strategy.corporate.set_index('source')
+    assert events.at[0, 'ratio'] == pytest.approx(1 + 0.5 * p_eu2 / p_eu1)
+    assert events.at[1, 'ratio'] == pytest.approx(1 + 2.0 / prices.at[DATES[40], 'EU2'])
+    assert events.at[1, 'cash'] == pytest.approx(1 + 1.5 / prices.at[DATES[40], 'EU2'])
+    unadjusted = build_strategy(execs, prices, fx, currencies, 'EUR', DATES)
+    plain = holdings(unadjusted.trades, unadjusted.closes)
+    trades = strategy.trades[strategy.trades['corporate']]
+    spinoff = trades[trades['timestamp'] == DATES[30]]
+    assert (spinoff['quantity'] * spinoff['price']).sum() == pytest.approx(0.0, abs=1e-9)
+    dividend = trades[trades['timestamp'] == DATES[40]]  # a sale at the close, in euros
+    paid = -(dividend['quantity'] * dividend['price']).sum()
+    assert paid == pytest.approx(1.5 * (plain.at[DATES[39], 'EU2'] + 0.5 * plain.at[DATES[29], 'EU1']))
+
+
+def test_ratio_leaving_out_the_cash_is_refused():
+    prices, fx, currencies = market(3)
+    corporate = pd.DataFrame({'date': [DATES[30]], 'asset': ['EU1'], 'dividend': [1.0], 'ratio': [1.0]})
+    with pytest.raises(ValueError, match='leaves out the cash'):
+        build_strategy(executions(3), prices, fx, currencies, 'EUR', DATES, corporate)
+    with pytest.raises(ValueError, match='no longer used'):
+        build_strategy(executions(3), prices, fx, currencies, 'EUR', DATES, corporate.assign(cash=1.02))
 
 
 @pytest.mark.parametrize('seed', range(3))

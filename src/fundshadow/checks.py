@@ -119,39 +119,57 @@ def check_inputs(executions, prices, fx, currencies, fund_currency, dates, corpo
                 rates[rates.notna()].index[0] if rates.notna().any() else dates[-1]),
                    'start fx at or before the first valuation date')
     if corporate is not None and len(corporate):
-        if not _missing(corporate, ['date', 'asset', 'ratio'], 'corporate', issues):
-            bad = pd.to_numeric(corporate['ratio'], errors='coerce')
-            if (bad.isna() | (bad <= 0)).any():
-                _issue(issues, 'error', 'corporate', 'ratios missing or not positive',
-                       'ratio is the close before the event divided by the close after it, 2 for a 2-for-1 split')
+        if not _missing(corporate, ['date', 'asset'], 'corporate', issues):
+            legacy = [column for column in ('obtained', 'cash', 'spinoff_obtained') if column in corporate]
+            if legacy:
+                _issue(issues, 'error', 'corporate', 'columns no longer used: {}'.format(legacy),
+                       'give what the holder receives per share held: shares, dividend, withheld, paid, '
+                       'spinoff_asset, spinoff_shares')
+
+            def column(name, default):
+                return (pd.to_numeric(corporate[name], errors='coerce').fillna(default) if name in corporate
+                        else pd.Series(default, index=corporate.index, dtype=float))
+            shares, dividend = column('shares', 1.0), column('dividend', 0.0)
+            withheld, paid, spun = column('withheld', 0.0), column('paid', 0.0), column('spinoff_shares', 0.0)
+            ratio = (pd.to_numeric(corporate['ratio'], errors='coerce') if 'ratio' in corporate
+                     else pd.Series(np.nan, index=corporate.index))
+            if ((shares < 0) | (dividend < 0) | (withheld < 0) | (paid < 0) | (spun < 0)).any():
+                _issue(issues, 'error', 'corporate', 'negative amounts',
+                       'shares, dividend, withheld, paid and spinoff_shares are received per share held, at least 0')
+            if (withheld > dividend).any():
+                _issue(issues, 'error', 'corporate', 'tax withheld above the dividend',
+                       'dividend is the gross amount per share, withheld the part kept by the tax authority')
+            if (ratio <= 0).any():
+                _issue(issues, 'error', 'corporate', 'ratios not positive',
+                       'the ratio, optional, is the close before the event divided by the close after it')
             outside = ~pd.to_datetime(corporate['date']).between(dates[0], dates[-1]) if len(dates) else []
             if len(dates) and outside.any():
                 _issue(issues, 'warning', 'corporate', '{} events outside the valuation dates, ignored'.format(
                     int(outside.sum())), 'drop them, or extend the dates')
-            # the ratio is the close before the event over the close after it: the prices must show it
+            # the value received per share is the close before the event: the prices must show it
             inconsistent = []
-            for event in corporate.itertuples():
-                if event.asset not in prices or not pd.notna(event.ratio) or event.ratio <= 0:
+            for k, event in enumerate(corporate.itertuples()):
+                if event.asset not in prices:
                     continue
                 series = prices[event.asset].dropna()
                 day = pd.Timestamp(event.date)
                 before, after = series[series.index < day], series[series.index >= day]
-                if len(before) and len(after) and after.iloc[0] > 0:
-                    observed = before.iloc[-1] / after.iloc[0]
-                    if abs(np.log(observed / event.ratio)) > np.log(1.25):
-                        inconsistent.append('{} {:%Y-%m-%d} (ratio {:g}, prices {:.3g})'.format(
-                            event.asset, day, event.ratio, observed))
+                if not (len(before) and len(after) and after.iloc[0] > 0):
+                    continue
+                implied = ratio.iat[k]
+                if np.isnan(implied):
+                    if spun.iat[k] > 0:
+                        continue  # valued with the price of the new asset by build_strategy
+                    implied = shares.iat[k] + (dividend.iat[k] - paid.iat[k]) / after.iloc[0]
+                observed = before.iloc[-1] / after.iloc[0]
+                if implied <= 0 or abs(np.log(observed / implied)) > np.log(1.25):
+                    inconsistent.append('{} {:%Y-%m-%d} (implied ratio {:.3g}, prices {:.3g})'.format(
+                        event.asset, day, implied, observed))
             if inconsistent:
-                _issue(issues, 'warning', 'corporate', 'ratios far from the move of the prices: {}'.format(
+                _issue(issues, 'warning', 'corporate', 'events far from the move of the prices: {}'.format(
                     _sample(inconsistent)),
-                    'give unadjusted closes (a split halves the price on its ex-date) and the ex-date as date')
-            if 'cash' in corporate:
-                distributions = corporate[corporate['cash'].fillna(1.0) != 1.0]
-                odd = distributions[(distributions['cash'] - distributions['ratio']).abs() > 0.05]
-                if len(odd):
-                    _issue(issues, 'warning', 'corporate', '{} distributions whose cash differs from the ratio by '
-                           'more than 5%'.format(len(odd)),
-                           'for a cash dividend, ratio = cash = 1 + dividend / close after the ex-date')
+                    'give unadjusted closes (a split halves the price on its ex-date), the ex-date as date, and '
+                    'the amounts per share held')
     if flows is not None and len(flows):
         if not _missing(flows, ['timestamp', 'share_class', 'delta_shares'], 'flows', issues):
             names = None if share_classes is None else {getattr(c, 'name', c) for c in share_classes}

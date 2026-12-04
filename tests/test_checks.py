@@ -17,7 +17,7 @@ def inputs():
     fx = pd.DataFrame({'EUR': 1.0, 'USD': 0.9}, index=D)
     executions = pd.DataFrame({'timestamp': [D[0], D[3]], 'asset': ['A', 'US1'], 'quantity': [100.0, 10.0],
                                'price': [10.0, 100.0]})
-    corporate = pd.DataFrame({'date': [D[4]], 'asset': ['A'], 'ratio': [2.0], 'obtained': [2.0]})
+    corporate = pd.DataFrame({'date': [D[4]], 'asset': ['A'], 'shares': [2.0]})
     flows = pd.DataFrame({'timestamp': [D[0]], 'share_class': 'A', 'delta_shares': [100.0]})
     return dict(executions=executions, prices=prices, fx=fx, currencies={'US1': 'USD'}, fund_currency='EUR',
                 dates=D, corporate=corporate, flows=flows, share_classes=[ShareClass('A', 'EUR')])
@@ -51,7 +51,11 @@ def test_errors_with_their_fix():
     _, text = messages(prices=prices)
     assert 'no price of US1 at its first trade' in text
     _, text = messages(corporate=base['corporate'].assign(ratio=[-2.0]))
-    assert 'ratios missing or not positive' in text
+    assert 'ratios not positive' in text
+    _, text = messages(corporate=base['corporate'].assign(dividend=[1.0], withheld=[1.5]))
+    assert 'tax withheld above the dividend' in text
+    _, text = messages(corporate=base['corporate'].assign(obtained=[2.0]))
+    assert "columns no longer used: ['obtained']" in text
     _, text = messages(flows=base['flows'].assign(share_class='B'))
     assert "unknown share classes: ['B']" in text
     with pytest.raises(ValueError, match='Invalid inputs'):
@@ -68,7 +72,7 @@ def test_warnings():
     _, text = messages(flows=inputs()['flows'].assign(timestamp=[D[2]]))
     assert 'the fund starts empty' in text
     _, text = messages(prices=inputs()['prices'].assign(A=np.linspace(10.0, 11.8, 10)))
-    assert "ratios far from the move of the prices: ['A 2026-03-06 (ratio 2, prices 0.981)']" in text
+    assert "events far from the move of the prices: ['A 2026-03-06 (implied ratio 2, prices 0.981)']" in text
 
 
 def test_reconcile():

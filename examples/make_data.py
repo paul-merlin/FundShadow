@@ -36,12 +36,11 @@ def market(rng):
     events = []
     for date in (DATES[DATES.searchsorted(pd.Timestamp('2022-05-10'))],
                  DATES[DATES.searchsorted(pd.Timestamp('2023-05-10'))]):
-        ratio = 1.03
-        prices.loc[date:, 'ALPHA'] /= ratio
-        events.append({'date': date, 'asset': 'ALPHA', 'ratio': ratio, 'obtained': 1.0, 'cash': ratio})
+        prices.loc[date:, 'ALPHA'] /= 1.03  # the close drops by the dividend, 3% of the close after it
+        events.append({'date': date, 'asset': 'ALPHA', 'dividend': round(0.03 * prices.at[date, 'ALPHA'], 6)})
     split = DATES[DATES.searchsorted(pd.Timestamp('2022-11-15'))]
     prices.loc[split:, 'BETA'] /= 2.0
-    events.append({'date': split, 'asset': 'BETA', 'ratio': 2.0, 'obtained': 2.0, 'cash': 1.0})
+    events.append({'date': split, 'asset': 'BETA', 'shares': 2.0})
     return prices, fx, pd.DataFrame(events)
 
 

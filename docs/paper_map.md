@@ -52,10 +52,10 @@ paper. `examples/walkthrough.py` runs every step below, in this order, on an inv
 
 | Paper | Code |
 |---|---|
-| Ratio, shares obtained, cash distributed; fictitious trades at the close of the ex-date | `portfolio.corporate_trades`, applied by `build_strategy(corporate=...)`; the inputs are described in `fundshadow.portfolio` |
-| Splits and free shares | `ratio = obtained`, `cash = 1`: a rescaling, without trade |
-| Cash dividends, value withheld | `obtained = 1`: a sale at the close, or below the close for the tax withheld |
-| Rights issues, spin-offs | `cash < 1`; `spinoff_asset`, `spinoff_obtained` |
+| Ratio, shares obtained, cash distributed; fictitious trades at the close of the ex-date | `portfolio.corporate_trades`, applied by `build_strategy(corporate=...)`, which derives the ratio from what the holder receives per share (`shares`, `dividend`, `withheld`, `paid`, `spinoff_asset`, `spinoff_shares`); see section 4 of the conventions |
+| Splits and free shares | `shares` only: a rescaling, without trade |
+| Cash dividends, value withheld | `dividend`, `withheld`: a sale at the close, or below the close for the tax withheld |
+| Rights issues, spin-offs | `paid`; `spinoff_asset`, `spinoff_shares` |
 
 ## Beyond the paper
 

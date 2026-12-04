@@ -209,12 +209,9 @@ def default_events(contracts, dates, prices):
             if j == 0 or j == len(dates):
                 continue
             weight = 1.0 / (contract.entities - k)
-            close = prices[contract.asset].iat[j]
-            cash = 1.0 + weight * contract.default_price(date, recovery) / close
-            obtained = 1.0 - weight
-            rows.append({'date': dates[j], 'asset': contract.asset, 'ratio': obtained + cash - 1.0,
-                         'obtained': obtained, 'cash': cash})
-    return pd.DataFrame(rows, columns=['date', 'asset', 'ratio', 'obtained', 'cash'])
+            rows.append({'date': dates[j], 'asset': contract.asset, 'shares': 1.0 - weight,
+                         'dividend': weight * contract.default_price(date, recovery)})
+    return pd.DataFrame(rows, columns=['date', 'asset', 'shares', 'dividend'])
 
 
 def prepare_cds(contracts, executions, dates, discount=None, values=None):

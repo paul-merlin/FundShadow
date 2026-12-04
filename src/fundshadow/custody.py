@@ -368,18 +368,21 @@ def market_claims(executions, corporate, strategy, record_lag=1):
     if 'settlement_date' in executions:
         when = when.fillna(pd.to_datetime(executions['settlement_date']))
     traded = pd.to_datetime(executions['timestamp']).dt.normalize()
-    closes = strategy.closes.ffill()
+    def amount(event, name):
+        value = event.get(name)
+        return 0.0 if value is None or pd.isna(value) else float(value)
+
     rows = []
     for event in corporate.to_dict('records'):
-        cash = event.get('cash', 1.0)
-        if pd.isna(cash) or cash == 1.0:
+        # cash per share, net of the tax withheld and of what the holder pays
+        per_share = amount(event, 'dividend') - amount(event, 'withheld') - amount(event, 'paid')
+        if per_share == 0.0:
             continue
         ex = pd.Timestamp(event['date']).normalize()
         record = event.get('record_date')
         if record is None or pd.isna(record):
             record = pd.Timestamp(np.busday_offset(np.datetime64(ex.date(), 'D'), record_lag, roll='forward'))
         payment = event.get('payment_date')
-        per_share = (cash - 1.0) * closes[event['asset']].asof(ex)
         concerned = (executions['asset'] == event['asset']) & (traded < ex) & (when.isna() | (when > record))
         for label in executions.index[concerned]:
             quantity = float(executions.at[label, 'quantity'])

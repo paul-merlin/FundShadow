@@ -1,4 +1,4 @@
-date,asset,ratio,obtained,cash
-2022-05-10,ALPHA,1.03,1,1.03
-2023-05-10,ALPHA,1.03,1,1.03
-2022-11-15,BETA,2,2,1
+date,asset,dividend,shares
+2022-05-10,ALPHA,0.682058,
+2023-05-10,ALPHA,0.79997,
+2022-11-15,BETA,,2

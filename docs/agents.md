@@ -40,7 +40,7 @@ Then, as needed: the attribution of one share (`share.share_fraction`, `share.tr
 | `fx` | DataFrame: dates x currencies, value of one unit in a common numeraire | the fund currency must be a column |
 | `currencies` | dict: asset -> local currency | the fund currency by default |
 | `dates` | valuation dates, sorted | normally the closes; `fund.valuation_dates` for weekly or monthly funds |
-| `corporate` | DataFrame: `date` (ex-date), `asset`, `ratio` (close before / close after); optionally `obtained`, `cash`, `payment_date` | see section 4 of the conventions for each event |
+| `corporate` | DataFrame: `date` (ex-date), `asset`, and per share held `shares` (1), `dividend`, `withheld`, `paid` (0), `spinoff_asset`, `spinoff_shares`; optionally `ratio`, `payment_date` | see section 4 of the conventions for each event |
 | `flows` | DataFrame: `timestamp`, `share_class`, `delta_shares` (+ subscription, - redemption); optionally `nav` | the launch subscriptions at the first date |
 | `classes` | list of `ShareClass(name, currency, fee=..., initial_price=..., performance_fee=...)` | the management fee is an annual rate |
 | `official_nav` | DataFrame: dates x share classes, NAV per share in the class currency | from the fund administrator |
@@ -55,7 +55,7 @@ data into executions, prices and corporate actions: `prepare_futures`, `prepare_
   next valuation date. Normalize the trade timestamps, or give the valuation dates the time of the close.
 * **Time zones.** Convert the timestamps to the local time of the valuation, then drop the time zone.
 * **Adjusted prices.** Data vendors often give prices adjusted for splits and dividends: the corporate actions are
-  then counted twice. Use unadjusted closes; `check_inputs` warns when a ratio does not match the move of the
+  then counted twice. Use unadjusted closes; `check_inputs` warns when an event does not match the move of the
   prices.
 * **Signs.** A sale is a negative quantity, a redemption a negative number of shares, a charge a positive cost.
 * **The cash of the fund** in its own currency is not an input: it is the numeraire. Other cash accounts are assets.

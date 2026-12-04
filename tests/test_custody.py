@@ -120,7 +120,7 @@ def test_target_fund_cycles():
 
 def dividend(payment=None):
     """A dividend of 1 per share of A, ex on Friday 6 March (A at 10.8 after it), paid on Wednesday 11."""
-    frame = pd.DataFrame({'date': [D[4]], 'asset': ['A'], 'ratio': [1 + 1 / 10.8], 'cash': [1 + 1 / 10.8]})
+    frame = pd.DataFrame({'date': [D[4]], 'asset': ['A'], 'dividend': [1.0]})
     return frame if payment is None else frame.assign(payment_date=[payment])
 
 
@@ -155,7 +155,7 @@ def test_foreign_dividend_converted_at_payment():
     fx = pd.DataFrame({'EUR': 1.0, 'USD': np.linspace(0.90, 0.99, 10)}, index=DATES)
     trades = pd.DataFrame({'timestamp': [D[0]], 'asset': ['U'], 'quantity': [10.0], 'price': [100.0],
                            'settlement_currency': ['EUR'], 'fx': [0.9]})
-    event = pd.DataFrame({'date': [D[2]], 'asset': ['U'], 'ratio': [1.02], 'cash': [1.02]})
+    event = pd.DataFrame({'date': [D[2]], 'asset': ['U'], 'dividend': [2.0]})
     flows = pd.DataFrame({'timestamp': [D[0]], 'share_class': 'A', 'delta_shares': [1000.0]})
     aum = {}
     for payment in (None, D[5]):

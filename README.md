@@ -137,8 +137,9 @@ Two more examples generate their own invented data:
   timestamp: with valuation dates at midnight, give the trades of a day at midnight too, or give the valuation dates
   with the time of the close.
 * Exchange rates are the value of one unit of each currency in a common numeraire (euros per unit, for instance).
-* Corporate actions are given by their ratio (close before / close after the ex-date), the shares obtained per share
-  held and the cash distributed; see `fundshadow.portfolio`.
+* Corporate actions are given by what the holder receives per share held at the ex-date: shares, dividend, tax
+  withheld, cash paid, spun-off shares; the ratio of the paper is derived from them. See section 4 of
+  `docs/conventions.md`.
 * Flows are numbers of shares created or cancelled, at the rebuilt NAV, or at the official NAV when it is given.
 
 The numbers of the paper were reproduced with this package from the confidential data of the two funds studied,

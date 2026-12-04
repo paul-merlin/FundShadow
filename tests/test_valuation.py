@@ -10,8 +10,8 @@ from fundshadow.share import share_fees, share_fraction, transpose
 from test_fund import DATES, executions, market
 
 # a split and a cash dividend between two weekly valuation dates (a Wednesday and a Tuesday)
-CORPORATE = pd.DataFrame({'date': [DATES[37], DATES[51]], 'asset': ['EU1', 'UK1'], 'ratio': [2.0, 1.03],
-                          'obtained': [2.0, 1.0], 'cash': [1.0, 1.03]})
+CORPORATE = pd.DataFrame({'date': [DATES[37], DATES[51]], 'asset': ['EU1', 'UK1'], 'shares': [2.0, 1.0],
+                          'dividend': [0.0, 1.5]})
 
 
 def test_valuation_dates():
@@ -78,7 +78,7 @@ def test_lagged_target_fund_and_its_distribution():
     """A target fund valued with its NAV of the previous day: its distribution is seen one day after the ex-date."""
     prices, fx, currencies = market(2)
     execs = executions(2)
-    corporate = pd.DataFrame({'date': [DATES[40]], 'asset': ['EU2'], 'ratio': [1.05], 'cash': [1.05]})
+    corporate = pd.DataFrame({'date': [DATES[40]], 'asset': ['EU2'], 'dividend': [0.05 * prices.at[DATES[40], 'EU2']]})
     strategy = build_strategy(execs, prices, fx, currencies, 'EUR', DATES, corporate, lags={'EU2': 1})
     assert strategy.closes.at[DATES[41], 'EU2'] == prices.at[DATES[40], 'EU2']
     assert strategy.ratios['EU2'].idxmax() == DATES[41]
