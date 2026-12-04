@@ -13,4 +13,4 @@ __all__ = ['COMPONENTS', 'Decomposition', 'FlowSplit', 'FundHistory', 'Performan
            'check_inputs', 'decompose', 'decompose_timeseries', 'flow_driven_trades', 'holdings', 'holdings_at',
            'lagged_prices', 'reconcile', 'reconciliation_summary', 'run_fund', 'split_flows', 'timing_test',
            'valuation_dates']
-__version__ = '0.1.0.dev0'
+__version__ = '0.1.0'

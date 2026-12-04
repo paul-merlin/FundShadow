@@ -11,7 +11,7 @@ authors:
 license: Apache-2.0
 repository-code: "https://github.com/paul-merlin/FundShadow"
 url: "https://fundshadow.readthedocs.io"
-version: 0.1.0.dev0
+version: 0.1.0
 keywords:
   - performance attribution
   - investor flows
