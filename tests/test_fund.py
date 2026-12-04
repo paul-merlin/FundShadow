@@ -140,15 +140,36 @@ def test_flow_split_is_a_partition(seed, days):
     flows = decompose(split.flow_driven.trades, strategy.closes, strategy.ratios).total
     conviction = decompose(split.conviction.trades, strategy.closes, strategy.ratios).total
     np.testing.assert_allclose((flows + conviction).to_numpy(float), whole.to_numpy(float), rtol=1e-9, atol=1e-6)
-    # the flow-driven strategy is empty after each centralisation and its loss is the dilution
+    # the flow-driven strategy is empty at every close and its loss is the dilution, a pure execution PnL (Eq. 13),
+    # even with a window of several days: the window stops at the previous valuation date
     assert -flows['pnl_total'] == pytest.approx(split.dilution().sum(), rel=1e-9, abs=1e-9)
+    assert -split.window['sr_pnl'].sum() == pytest.approx(split.dilution().sum(), rel=1e-9, abs=1e-9)
     positions = holdings(split.flow_driven.trades, strategy.closes, strategy.ratios)
-    assert np.abs(positions.loc[history.centralisations().index[1:]].to_numpy()).max(initial=0) < 1e-8
-    if days == 0:
-        # within the day of the centralisation, it is a pure execution PnL
-        assert flows['pnl_holding'] == pytest.approx(0.0, abs=1e-6)
-    else:
-        assert len(split.window) > 0
+    assert np.abs(positions.to_numpy()).max(initial=0) < 1e-8
+    assert flows['pnl_holding'] == pytest.approx(0.0, abs=1e-6)
+    assert (split.window['timestamp'] > split.window['centralisation'] - pd.Timedelta(days=1)).all()
+
+
+def test_flow_window_spans_the_week_of_a_weekly_fund():
+    """A fund valued weekly may absorb its flows over several days: the trades of the week before the
+    centralisation are in the window, those of the previous week are not, whatever the window."""
+    from fundshadow import split_flows
+    from fundshadow.fund import valuation_dates
+    prices, fx, currencies = market(5)
+    weekly = valuation_dates(DATES, 'W')
+    strategy = build_strategy(executions(5, nb=200), prices, fx, currencies, 'EUR', weekly)
+    flows = pd.DataFrame({'timestamp': [weekly[0], weekly[4], weekly[8]], 'share_class': 'I',
+                          'delta_shares': [3000.0, 800.0, -600.0]})
+    history = run_fund(strategy, flows, [ShareClass('I', 'EUR', fee=0.007)], fx, 'EUR')
+    split = split_flows(strategy, history.centralisations(), window=pd.Timedelta(days=30))
+    window = split.window
+    assert len(window) > 0
+    previous = {weekly[4]: weekly[3], weekly[8]: weekly[7]}
+    assert all(previous[c] < t <= c for t, c in zip(window['timestamp'], window['centralisation']))
+    assert (window['centralisation'] - window['timestamp']).max() >= pd.Timedelta(days=2)
+    flows_pnl = decompose(split.flow_driven.trades, strategy.closes, strategy.ratios).total
+    assert flows_pnl['pnl_holding'] == pytest.approx(0.0, abs=1e-6)
+    assert -flows_pnl['pnl_total'] == pytest.approx(split.dilution().sum(), rel=1e-9, abs=1e-9)
 
 
 def test_observed_charges_are_fees_of_the_share():

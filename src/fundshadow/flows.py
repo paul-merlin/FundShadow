@@ -11,7 +11,10 @@ def flow_driven_trades(trades, closes, flows, ratios=None, window=pd.Timedelta(h
     """Flow-driven part of the trades executed shortly before a centralisation.
 
     A trade executed in the window [t - window, t] before a centralisation t (the first one following the trade)
-    may implement a conviction or absorb the flow. For each asset, the trades in the direction of the net quantity
+    may implement a conviction or absorb the flow. The window never extends beyond the valuation period of the
+    centralisation, ``(t_{j-1}, t]``: a trade valued at an earlier valuation date is a conviction trade, whatever
+    ``window``. A fund valued every day thus has windows shorter than a day, a fund valued weekly may have windows of
+    several days. For each asset, the trades in the direction of the net quantity
     traded over the window absorb the flow pro rata, up to the perfect basket ``flow * w_t / AuM_t`` (Eq. 11,
     ``w_t`` is the position after the trades, ``AuM_t`` the fund value after centralisation); trades in the other
     direction are conviction trades. The flow-driven share of each trade is bounded to [0, 1] (Eq. 12): if the basket
@@ -27,11 +30,12 @@ def flow_driven_trades(trades, closes, flows, ratios=None, window=pd.Timedelta(h
     :param closes: close prices, as for :func:`fundshadow.attribution.decompose`
     :param flows: DataFrame indexed by centralisation times (valuation dates) with the columns ``flow`` (net flow in
         the fund currency) and ``aum`` (fund value after centralisation)
-    :param window: time between the announcement of the flows and the centralisation
+    :param window: time between the announcement of the flows and the centralisation (5 hours by default), bounded
+        by the previous valuation date
     :return: the trades of the windows, with the centralisation they belong to, the flow-driven quantity
         ``sr_quantity``, its PnL against the close ``sr_pnl`` (costs included, negative for a dilution) and its
-        explicit costs ``sr_costs``. Over windows longer than a day, ``sr_pnl`` leaves aside the FX PnL of the
-        settlement balances in foreign currencies: :func:`split_flows` includes it.
+        explicit costs ``sr_costs``. The settlement legs are valued at the close of the centralisation, the date of
+        the trades, so they carry no PnL and ``-sr_pnl`` sums to the dilution of :meth:`FlowSplit.dilution`.
     :rtype: pandas.DataFrame
     """
     flows = flows.sort_index()
@@ -51,6 +55,11 @@ def flow_driven_trades(trades, closes, flows, ratios=None, window=pd.Timedelta(h
     following = all_centralisations.searchsorted(timestamps, side='left')
     in_window = (following >= 1) & (following < len(all_centralisations))
     in_window[in_window] = (all_centralisations[following[in_window]] - timestamps[in_window]) <= window
+    # the window stops at the previous valuation date: a trade of an earlier period is marked to its own close and is
+    # a conviction trade, so the flow-driven strategy is empty at every close (Definition 1)
+    dates = closes.index
+    own_date = dates[np.minimum(dates.searchsorted(timestamps, side='left'), len(dates) - 1)]
+    in_window[in_window] = own_date[in_window] == all_centralisations[following[in_window]]
     window_trades = eligible[in_window].copy()
     window_trades['centralisation'] = all_centralisations[following[in_window]]
 
@@ -94,8 +103,8 @@ class FlowSplit:
 
     def dilution(self):
         """Dilution by centralisation, the loss of the flow-driven strategy (positive for a loss of the shareholders
-        in place). Over windows longer than a day, it includes the FX PnL of the settlement balances, which the
-        ``sr_pnl`` of :func:`flow_driven_trades` leaves aside."""
+        in place): minus the execution PnL of the flow-driven strategy (Eq. 13), since the window stays within the
+        valuation period of the centralisation."""
         trades = self.flow_driven.trades
         return (trades['quantity'] * trades['price']).groupby(trades['centralisation']).sum()
 

@@ -192,7 +192,10 @@ fund of the paper).
 `flows.split_flows` splits the strategy into the trades decided by the manager (conviction) and the trades that
 invest subscriptions or pay redemptions (flow-driven). It needs the time between the announcement of the flows and
 the centralisation (`window`, 5 hours by default). Trades in that window may absorb the flows; trades outside it
-are conviction trades.
+are conviction trades. The window never goes back beyond the previous valuation date: a trade valued at an earlier
+date is marked to its own close, so it is a conviction trade, and the flow-driven strategy is empty at every close
+(its loss, the dilution, is a pure execution PnL). A fund valued every day thus has windows shorter than a day; a
+fund valued weekly may set `window` to several days to capture the trades of the week.
 
 ## 8. Three views: administrator, custodian, orders
 
