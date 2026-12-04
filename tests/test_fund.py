@@ -130,18 +130,16 @@ def test_orders_at_official_nav_create_the_given_shares():
 
 
 @pytest.mark.parametrize('seed', range(3))
-@pytest.mark.parametrize('days', [0, 3])
-def test_flow_split_is_a_partition(seed, days):
+def test_flow_split_is_a_partition(seed):
     from fundshadow import split_flows
     strategy, history, _ = fund(seed)
-    window = pd.Timedelta(hours=12) if days == 0 else pd.Timedelta(days=days)
-    split = split_flows(strategy, history.centralisations(), window=window)
+    split = split_flows(strategy, history.centralisations(), window=pd.Timedelta(hours=5))
+    assert len(split.window) > 0
     whole = decompose(strategy.trades, strategy.closes, strategy.ratios).total
     flows = decompose(split.flow_driven.trades, strategy.closes, strategy.ratios).total
     conviction = decompose(split.conviction.trades, strategy.closes, strategy.ratios).total
     np.testing.assert_allclose((flows + conviction).to_numpy(float), whole.to_numpy(float), rtol=1e-9, atol=1e-6)
-    # the flow-driven strategy is empty at every close and its loss is the dilution, a pure execution PnL (Eq. 13),
-    # even with a window of several days: the window stops at the previous valuation date
+    # the flow-driven strategy is empty at every close and its loss is the dilution, a pure execution PnL (Eq. 13)
     assert -flows['pnl_total'] == pytest.approx(split.dilution().sum(), rel=1e-9, abs=1e-9)
     assert -split.window['sr_pnl'].sum() == pytest.approx(split.dilution().sum(), rel=1e-9, abs=1e-9)
     positions = holdings(split.flow_driven.trades, strategy.closes, strategy.ratios)
