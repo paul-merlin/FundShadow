@@ -9,9 +9,17 @@ authors:
   - family-names: Merlin
     given-names: Paul
 license: Apache-2.0
+doi: 10.5281/zenodo.25477042
 repository-code: "https://github.com/paul-merlin/FundShadow"
 url: "https://fundshadow.readthedocs.io"
 version: 0.1.1
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.25477042
+    description: All versions of the software (concept DOI)
+  - type: doi
+    value: 10.5281/zenodo.25477043
+    description: Version 0.1.1
 date-released: "2026-12-21"
 keywords:
   - performance attribution

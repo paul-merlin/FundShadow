@@ -1,5 +1,7 @@
 # FundShadow
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25477042.svg)](https://doi.org/10.5281/zenodo.25477042)
+
 FundShadow rebuilds the NAV of an open-ended fund from its transactions, as a shadow NAV does, and attributes its
 performance down to the investor, including the cost of investor flows.
 
@@ -95,6 +97,10 @@ progress.
 
 If you use FundShadow, please cite the paper it implements (`CITATION.cff`): P. Merlin (2026), *Who Pays for
 Investor Flows? Transaction-Based Attribution of Fund Performance at the Investor Level*, SSRN 7743858.
+
+To cite the software itself: P. Merlin (2026), *FundShadow*, Zenodo,
+[doi:10.5281/zenodo.25477042](https://doi.org/10.5281/zenodo.25477042) (all versions; version 0.1.1:
+[doi:10.5281/zenodo.25477043](https://doi.org/10.5281/zenodo.25477043)).
 
 ## Install and run
 
