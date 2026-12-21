@@ -22,7 +22,7 @@ progress.
   BTP€i, TIPS: coupon and redemption indexed, floored at par), valued at their dirty price, orders in price or in
   yield, coupons and redemption booked as corporate actions; ex-coupon periods (gilts), amortizing bonds and calls
   exercised by the issuer; accrued interest at the settlement date (market convention) or at the valuation date
-  (fund accounting). Needs QuantLib (`pip install fundshadow[pricing]`).
+  (fund accounting). Needs QuantLib (the `pricing` extra, see [Install and run](#install-and-run)).
 * `stress`: stress scenarios (prices by asset or asset class, exchange rates, volumes, redemptions, a run on the
   target funds or their gates), with the orders the shock triggers, the margin, collateral and haircut calls it
   brings, the tools of the fund (swing pricing, redemptions in kind, gate), the cash available date by date to pay
@@ -98,7 +98,18 @@ Investor Flows? Transaction-Based Attribution of Fund Performance at the Investo
 
 ## Install and run
 
+FundShadow is not on PyPI yet. To use it as a package, install it from GitHub (the `pricing` extra adds
+QuantLib, for bonds, options, curves, swaps and CDS):
+
 ```
+pip install "fundshadow[pricing] @ git+https://github.com/paul-merlin/FundShadow"
+```
+
+To run the tests and the examples, clone the repository:
+
+```
+git clone https://github.com/paul-merlin/FundShadow.git
+cd FundShadow
 python -m venv .venv
 .venv/Scripts/python -m pip install -e ".[test]"      # .venv/bin/python on Linux and macOS; installs QuantLib
 .venv/Scripts/python -m pytest
